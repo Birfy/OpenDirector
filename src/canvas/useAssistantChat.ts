@@ -12,6 +12,7 @@ import {
   type ConversationSummary,
   chatRuntimeInventory,
   chatRuntimeStatus,
+  forgetRuntimeStatus,
   type AgentRuntime,
   type RuntimeInfo,
   streamChat,
@@ -586,6 +587,13 @@ export function useAssistantChat(
           } else if (event.type === "end") {
             if (event.conversation) setValue(event.conversation);
             if (event.error) setError(displayError(event.error));
+            const reply = [...(event.conversation?.messages ?? [])].reverse()
+              .find((message) => message.role === "assistant");
+            if (reply?.errorCode === "authentication_failed" && reply.runtime) {
+              forgetRuntimeStatus(reply.runtime);
+              setRuntimes((items) => items.map((item) => item.id === reply.runtime
+                ? { ...item, status: "needs_login" } : item));
+            }
           }
         },
       );

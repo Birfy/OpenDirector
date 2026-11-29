@@ -74,11 +74,27 @@ def runtime_catalog() -> list[dict]:
             for spec in RUNTIMES.values()]
 
 
+# A failed turn can see credentials that `auth status` still reports as logged in
+# (for example a rejecting Claude Code relay). Remember that until a successful
+# turn or an explicit recheck, so the runtime list does not stay on "ready".
+_authentication_failures: set[str] = set()
+
+
+def note_authentication_failure(engine: str) -> None:
+    _authentication_failures.add(engine)
+
+
+def clear_authentication_failure(engine: str) -> None:
+    _authentication_failures.discard(engine)
+
+
 async def runtime_readiness(engine: str) -> str:
     """Probe one engine. Installation is decided once, by `installation`."""
     executable = installation(engine)
     if executable is None:
         return 'not_installed'
+    if engine in _authentication_failures:
+        return 'needs_login'
     if engine == 'deepseek':
         from opendirector.agent.deepseek import model_choices
         try:

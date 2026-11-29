@@ -10,6 +10,7 @@ import "./assistant-panel.css";
 import "./assistant-experience.css";
 import { AttachmentStrip, AttachmentHover } from "./AssistantMedia";
 import { AssistantReply } from "./AssistantReply";
+import { isAuthenticationFailure } from "./assistantReplyFailure.ts";
 import { AssistantConversations } from "./AssistantConversations";
 import { AgentPicker } from "./AgentPicker";
 import { ModelPicker } from "./AssistantPickers";
@@ -512,11 +513,14 @@ export function AssistantPanel({
             )}
             {message.role === "user" && !!message.assets?.length && <AttachmentStrip projectId={documentId} assets={message.assets.map(resolveAsset)} />}
             {(message.status === "stopped" ||
-              message.status === "interrupted") && (
+              message.status === "interrupted" ||
+              message.status === "failed") && (
               <small className="cw-assistant-message-status">
                 {message.status === "stopped"
                   ? t("assistant.panel.stopped")
-                  : t("assistant.panel.interrupted")}
+                  : isAuthenticationFailure(message) || message.status === "failed"
+                    ? t("assistant.panel.failed")
+                    : t("assistant.panel.interrupted")}
               </small>
             )}
           </article>

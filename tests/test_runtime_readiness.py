@@ -12,6 +12,13 @@ from process_helpers import python_cli
 pytestmark = pytest.mark.cpu
 
 
+@pytest.fixture(autouse=True)
+def _clear_authentication_failures():
+    runtime._authentication_failures.clear()
+    yield
+    runtime._authentication_failures.clear()
+
+
 @pytest.mark.parametrize(('engine', 'output', 'exit_code', 'expected'), [
     ('codex', '', 0, 'ready'),
     ('codex', '', 1, 'needs_login'),
@@ -165,3 +172,13 @@ def test_jiuwenswarm_readiness_uses_the_executable_installation_resolved(monkeyp
     monkeypatch.setattr(jiuwenswarm, 'executable', path_lookup)
     assert asyncio.run(runtime.runtime_readiness('jiuwenswarm')) == 'ready'
     assert seen == [('protocol.capabilities', '/resolved/jiuwenswarm'), ('model.list', '/resolved/jiuwenswarm')]
+
+
+@requires_posix()
+def test_authentication_failure_overrides_a_logged_in_auth_status(tmp_path, monkeypatch):
+    cli = python_cli(tmp_path / 'cli', 'print(\'{"loggedIn":true}\')\n')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: cli)
+    runtime.note_authentication_failure('claude')
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'needs_login'
+    runtime.clear_authentication_failure('claude')
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'ready'
