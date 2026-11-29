@@ -71,7 +71,7 @@ class CommitPublication:
                 validate_published_plans(command, before, snapshot)
                 changed = object_changes(before, snapshot, command)
                 operations = command.payload.operations if command.type == 'creation.batch' else (command,)
-                organize_runs = any(operation.type == 'canvas.layoutRuns' for operation in operations)
+                organize_runs = any(operation.type in {'canvas.layoutRuns', 'canvas.layoutPipelines'} for operation in operations)
                 if organize_runs or any(item['version'].objectType == 'canvas_item' for item in changed):
                     # All service writes passed their original CAS above. Only the
                     # geometry derived from the locked current snapshot is exempt.
