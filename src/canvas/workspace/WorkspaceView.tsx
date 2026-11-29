@@ -37,6 +37,7 @@ import { exampleFailureText, examplePercent } from "./example/exampleFailure.ts"
 import { useExampleImport } from "./example/useExampleImport.ts";
 
 import { AssistantPanel } from "../AssistantPanel";
+import { AssetMediaActive } from "../useAssetMedia.tsx";
 import { CanvasActionsContext } from "../CanvasActionsContext";
 import { CanvasConnectionLine, CanvasConnectionPreview, CanvasInteractionOverlay } from "../CanvasConnections";
 
@@ -763,6 +764,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         }
       >
         <CanvasActionsContext.Provider value={actions}>
+          <AssetMediaActive.Provider value={!switching}>
           <CanvasFlowSurface
             ref={flowSurface}
             documentNodes={doc.nodes}
@@ -852,6 +854,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               )
                 return;
               setSelected([node.id]);
+              if (node.type === "text" && node.data.backendAssetId && node.data.assetState !== "ready") return;
               if (readOnly) {
                 const item = doc.nodes.find((entry) => entry.id === node.id);
                 if (item) void openEditor(item);
@@ -1080,6 +1083,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 ))}
             </ViewportPortal>
           </CanvasFlowSurface>
+          </AssetMediaActive.Provider>
         </CanvasActionsContext.Provider>
       </CanvasPlaybackProvider>
 
@@ -1685,7 +1689,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               )
             }
             onEdit={(mode) => {
-              if (single.type === "text") setTextEditingId(single.id);
+              if (single.type === "text" && (!single.data.backendAssetId || single.data.assetState === "ready")) setTextEditingId(single.id);
               else if (single.type === "video") {
                 if (mode === "extract-audio")
                   void runQuickAction(
@@ -1748,7 +1752,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             }
             onAssistant={showAssistant}
             onExpand={
-              single.type === "text"
+              single.type === "text" && (!single.data.backendAssetId || single.data.assetState === "ready")
                 ? () => setTextWindowId(single.id)
                 : undefined
             }
