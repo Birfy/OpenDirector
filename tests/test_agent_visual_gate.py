@@ -25,6 +25,9 @@ from test_native_runtime import real_opencode_worker
 from visual_model_fixture import anthropic_stream, image_bytes, latest_tool_output, responses_stream, serve_model
 
 
+pytestmark = pytest.mark.cpu
+
+
 COLORS = {'red': (240, 20, 20), 'blue': (20, 20, 240),
           'green': (20, 200, 20), 'yellow': (240, 240, 20)}
 STILL = ('red', 'blue')
@@ -220,7 +223,9 @@ def visual_steps(runtime, source_still, source_clip, work):
 @pytest.mark.merge
 @pytest.mark.skipif(os.getenv('OPENDIRECTOR_HARNESS_CI') != '1',
                     reason='run with the five pinned Harness CLIs installed')
-@pytest.mark.parametrize('runtime', [name for name in RUNTIMES if name != 'default'])
+# pi is left out until release CI provisions a provider for it; the five pinned
+# CLIs are installed without credentials of their own.
+@pytest.mark.parametrize('runtime', [name for name in RUNTIMES if name not in ('default', 'pi')])
 def test_harness_native_visual_input(runtime, tmp_path, monkeypatch, bounded_runtime):
     assert installation(runtime), f'Missing CLI for {runtime}'
     still, clip = make_media(tmp_path)

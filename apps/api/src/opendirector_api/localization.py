@@ -4,6 +4,8 @@ Domain code keeps its Chinese copy for CLI and Agent traces. The HTTP boundary
 chooses an English message from the stable error code when the caller asks for
 English, so a missing translation never leaks Chinese into an English UI.
 """
+import re
+
 from fastapi import Request
 
 
@@ -14,7 +16,32 @@ from opendirector.domain.capabilities import Capability
 from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
 
 ENGLISH_BY_CODE = {
+    'higgsfield_model': 'Choose MAGI-2 with the official Higgsfield Open API address.',
+    'higgsfield_key': 'Enter your Higgsfield Open KEY_ID:KEY_SECRET.',
+    'higgsfield_output': 'MAGI-2 supports 1080p and whole-second durations from 4 to 30 seconds.',
+    'higgsfield_parameters': 'Choose an aspect ratio and audio option supported by MAGI-2.',
+    'higgsfield_mode': 'MAGI-2 supports first/last frames and reference media.',
+    'higgsfield_image': 'Use valid JPEG, PNG, WebP, or GIF images, each smaller than 30 MB.',
+    'higgsfield_format': 'Use MP4 video and WAV audio references. Convert MOV to MP4 and MP3 to WAV before uploading.',
+    'higgsfield_media_size': 'Each reference video must be at most 200 MB; each audio file at most 15 MB.',
+    'higgsfield_duration': 'Each reference video or audio clip must be 2–30 seconds. The total for each media type cannot exceed 30 seconds.',
+    'higgsfield_reference_count': 'MAGI-2 accepts up to 10 images, 5 videos, and 5 audio references.',
+    'higgsfield_reference_changed': 'A reference asset changed. Review the inputs before submitting again.',
+    'higgsfield_frames': 'Each frame slot accepts one image. A last frame requires a first frame.',
+    'higgsfield_references': 'Reference mode requires at least one image, video, or audio clip. Check the reference roles.',
+    'higgsfield_prompt': 'MAGI-2 prompts allow up to 15,000 characters. Text-to-video requires a prompt.',
     "desktop_auth_required": "The desktop connection has expired. Reopen the application.",
+    'prompt_optimization_empty': 'Enter a prompt to optimize.',
+    'prompt_optimization_refs': 'Prompt references changed. Try again.',
+    'prompt_optimization_node': 'Select an image or video node.',
+    'prompt_optimization_model': 'Choose an available chat model in the Agent panel.',
+    'prompt_optimization_vision': 'The selected chat model cannot use these visual references. Choose an Agent model with image or video input.',
+    'prompt_optimization_cli': 'The selected Agent CLI could not optimize the prompt. Check its installation, login, and model.',
+    'prompt_optimization_cli_unsupported': 'The selected Agent CLI does not support standalone prompt optimization. Switch the Agent or model in the Agent panel.',
+    'prompt_optimization_media': 'The video reference duration is invalid.',
+    'prompt_optimization_too_large': 'The references are too large for prompt optimization. Reduce their size or number and try again.',
+    'prompt_optimization_result': 'The model did not return a usable prompt. Your original text was kept.',
+    'prompt_optimization_provider': 'The text model could not optimize the prompt. Check its settings and try again. Your original text was kept.',
     'image_quality_unsupported': 'This model does not support the selected image quality. Choose Auto or select another model.',
     'bigmodel_video_model': 'The BigModel video protocol supports CogVideoX-3 only.',
     'bigmodel_video_output': 'Choose a supported CogVideoX-3 pixel size and a 5- or 10-second duration. The size determines the aspect ratio.',
@@ -72,6 +99,13 @@ ENGLISH_BY_CODE = {
     "moss_prompt_limit": "MOSS requires a nonempty prompt of at most 4,000 characters, including text references.",
     "image_decode": "The image could not be decoded. Check its actual format and file integrity.",
     "asset_preview_unsupported": "This asset type does not support this preview format.",
+    "video_compat_ffmpeg_missing": "Compatible video conversion requires FFmpeg. Install FFmpeg, ensure ffmpeg and ffprobe are in PATH, and restart the server.",
+    "video_compat_missing_item": "This video node no longer exists.",
+    "video_compat_missing_asset": "This video node has no video asset to convert.",
+    "video_compat_task_missing": "This video conversion task does not exist.",
+    "video_compat_unsupported_video_codec": "This video codec cannot be remuxed into MP4 without re-encoding. Convert it to H.264 or HEVC first.",
+    "video_compat_timeout": "Video conversion timed out. Retry later or convert the file locally before importing.",
+    "video_compat_failed": "Could not convert the video into a browser-compatible version. Check the source file format and integrity.",
     "asset_text_api_unavailable": "canvas text show requires a running API to read the complete Markdown source. Start the API and check OPENDIRECTOR_API_URL.",
     "image_pixel_limit": "Images must contain no more than 25 million pixels.",
     "minimax_image_reference": "MiniMax H3 references must be PNG, JPEG, WebP, HEIC, or HEIF, with edges of 128–8192 pixels and a long-to-short edge ratio of at most 4:1.",
@@ -97,11 +131,17 @@ ENGLISH_BY_CODE = {
     "preview_expired": "The preview expired. Generate it again.",
     "reference_invalid": "A reference is no longer valid. Select it again and retry.",
     "role_restricted": "This item does not allow that operation.",
+    "canvas_run_layout_extent": "Canvas positions or dimensions are too large to arrange. Resize the affected items.",
+    "canvas_run_layout_group": "Run layout is only available for top-level groups.",
+    "canvas_run_layout_conflict": "Locked Run areas overlap. Unlock one of the groups and try again.",
+    "canvas_run_layout_shared_object": "Two Runs use the same editable object. Copy the configuration or editor document and try again.",
     "storage_unavailable": "A stored file is missing or has changed. Restore the file and try again.",
     "capability_unsupported": "This capability is not supported yet.",
+    "model_list_http_error": "Could not load the model list from the service.",
     "operation_rejected": "The operation was rejected. Reload the item and try again.",
     "storage_busy": "Project storage is busy. Try again shortly.",
     "project_open_elsewhere": "This project is open in another window. Close it there and try again.",
+    "session_expired": "This project was closed or its session expired. Reopen it and save again.",
     "local_only": "Only this computer can access the project service.",
     "cross_origin": "File access from another site is not allowed.",
     "invalid_local_request": "This is not a valid local app request.",
@@ -151,6 +191,10 @@ def localized_error_for_language(
         return chinese
     if code == 'tool_model_missing':
         return missing_tool_model_message(required_capability, english=True)
+    if code == 'model_list_http_error':
+        upstream_status = re.search(r'HTTP ([0-9]{3})', chinese)
+        if upstream_status:
+            return f'Could not load the model list (HTTP {upstream_status[1]}).'
     if code.startswith(('capability_', 'image_input_', 'tool_source_')):
         translated = english_capability_message(chinese)
         if translated:

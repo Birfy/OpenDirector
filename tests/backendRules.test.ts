@@ -6,6 +6,7 @@ import {
   type CanvasNode,
 } from "../src/canvas/model.ts";
 import { generationDefaults } from "../src/canvas/generationCatalog.ts";
+import { newNodeGenerationSettings } from "../src/canvas/modelResolution.ts";
 import { appendServiceResults } from "../src/canvas/linkedResults.ts";
 import { isGenerationSettings } from "../src/canvas/dataBoundary.ts";
 import {
@@ -13,6 +14,7 @@ import {
   backendReferenceIssue,
   backendReferences,
   backendVideoMode,
+  referenceBudgetIssue,
   hasImplicitTextPrompt,
   isGenerationModel,
   serviceGenerationSettings,
@@ -91,6 +93,35 @@ const video = (patch: object) => ({
   prompt: "雨夜街头",
   durationSeconds: 5,
   ...patch,
+});
+
+test("MAGI-2 keeps ordinary image references, optional media prompts and native clip budgets", () => {
+  const magi = { ...config("video", {
+    profile: "higgsfield-magi-2", maxImages: 10, maxVideos: 5, maxAudios: 5,
+    videoModes: ["first_frame", "reference"], frameRoles: ["first_frame", "last_frame"],
+    audioReferenceStandalone: true, generateAudioOptions: [true, false],
+    referenceMediaMinSeconds: 2, referenceMediaSeconds: 30, audioBytes: 15 * 1024 * 1024,
+    videoCapabilities: { outputs: [{ resolution: "1080P", durations: [4, 5, 30] }], defaultResolution: "1080P", defaultDuration: 5, dimensionStep: 2 },
+    outputResolutions: ["1080P"],
+  }), protocol: "higgsfield_open" as const };
+  const settings = { ...video({ videoMode: "reference", prompt: "", audioEnabled: false, resolution: "1080P" }), modelConfigId: magi.id };
+  assert.equal(newNodeGenerationSettings("video", [magi]).durationSeconds, 5);
+  assert.equal(serviceGenerationSettings({ ...settings, durationSeconds: 4 }, magi).durationSeconds, 4);
+  const image = media("image");
+  assert.equal(backendBlocker(settings, [image], [magi]), null);
+  assert.equal(backendVideoMode(settings, backendReferences(settings, [image], magi), magi), "reference");
+  assert.ok(backendBlocker(settings, [], [magi]));
+  const clip = media("video"), sound = media("audio");
+  clip.data.media = { durationSeconds: 30 };
+  sound.data.media = { durationSeconds: 30 };
+  assert.equal(referenceBudgetIssue([clip, sound], magi, settings), null);
+  sound.data.media.durationSeconds = 1.9;
+  setActiveLocale("en-US");
+  assert.match(referenceBudgetIssue([clip, sound], magi, settings)!, /2–30 seconds/);
+  setActiveLocale("zh-CN");
+  assert.match(referenceBudgetIssue([clip, sound], magi, settings)!, /2–30 秒/);
+  sound.data.media.durationSeconds = 30.01;
+  assert.ok(referenceBudgetIssue([sound], magi, settings));
 });
 
 test("SAM stays tool-only in both media categories and legacy vision configurations", () => {
@@ -397,4 +428,44 @@ test("reading service keeps unsupported kinds distinct from unused allowed refer
   assert.match(backendReferenceIssue(video, settings, speechWithImage)!, /视频参考/);
   assert.doesNotMatch(backendReferenceIssue(video, settings, speechWithImage)!, /不使用该参考/);
   assert.deepEqual(backendReferences(settings, [image], speechWithImage), []);
+});
+
+test("structure control sends exactly one video as the control and keeps it out of video references", () => {
+  const fasth3 = config("video", {
+    profile: "fasth3-omni",
+    allowedKinds: ["text", "image", "video", "audio"],
+    maxImages: 9,
+    maxVideos: 3,
+    maxAudios: 3,
+    videoModes: ["reference", "control"],
+    outputResolutions: ["480P", "768P"],
+    videoCapabilities: {
+      outputs: [{ resolution: "480P", durations: [5] }],
+      defaultResolution: "480P",
+      defaultDuration: 5,
+      dimensionStep: 32,
+    },
+  });
+  const settings = { ...video({ videoMode: "control", resolution: "auto" }), modelConfigId: fasth3.id };
+  const depth = media("video");
+  const costume = media("image");
+  assert.match(backendBlocker(settings, [costume], [fasth3])!, /控制视频/);
+  assert.equal(backendBlocker(settings, [depth, costume], [fasth3]), null);
+  assert.equal(
+    backendBlocker({ ...settings, durationSeconds: 8 }, [depth, costume], [fasth3]),
+    null,
+  );
+  assert.deepEqual(
+    backendReferences(settings, [depth, costume], fasth3).map((item) => item.role),
+    ["control", "reference"],
+  );
+  assert.match(backendBlocker(settings, [depth, media("video")], [fasth3])!, /控制视频/);
+  assert.match(backendReferenceIssue(media("audio"), settings, fasth3)!, /音频/);
+  assert.equal(backendVideoMode(settings, backendReferences(settings, [depth], fasth3), fasth3), "control");
+  assert.equal(isGenerationSettings(settings), true);
+  // A model without the mode falls back to reference mode references.
+  assert.deepEqual(
+    backendReferences(video({ videoMode: "reference" }), [depth], fasth3).map((item) => item.role),
+    ["reference"],
+  );
 });

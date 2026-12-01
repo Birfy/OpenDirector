@@ -3,7 +3,7 @@ import asyncio
 from contextlib import contextmanager
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from threading import Event, Thread
 import time
 from uuid import uuid4
 
@@ -22,6 +22,9 @@ from test_model_availability import document
 from test_tool_native_mask import multipart
 from test_tool_tasks import png, project, sound_mp4, upload
 from test_creation_canvas_service import project as generation_project
+
+
+pytestmark = pytest.mark.cpu
 
 
 @pytest.fixture(scope='module')
@@ -111,7 +114,11 @@ def video_service(clip, mode, *, model='MiniMaxAI/MiniMax-H3', generation_limit=
 
 
 @pytest.mark.parametrize('model', ['MiniMaxAI/MiniMax-H3', 'FastH3-Omni'])
-@pytest.mark.parametrize('seconds,frames,maximum', [(4.33, 104, 103), (4.33, 104, 104), (5, 120, 120), (107 / 24, 107, 107)])
+@pytest.mark.parametrize('seconds,frames,maximum', [
+    (4.33, 104, 103), (4.33, 104, 104),
+    pytest.param(5, 120, 120, marks=pytest.mark.merge),
+    (107 / 24, 107, 107),
+])
 def test_generation_frame_limit_matches_http_and_saved_execution(generation_project, clip, model, seconds, frames, maximum):
     from generation_helpers import command
     from opendirector.application.creation_generation import CreationGeneration
@@ -256,7 +263,7 @@ def test_first_frame_minimum_rejects_before_task_or_http_generation(project, cli
     ('complete', True), ('reference_only', True), ('h3_unknown', True),
     ('mask_denied', False), ('h3_old', False), ('task_denied', False), ('frames_denied', False),
 ])
-def test_video_edits_check_actual_uploads_before_acceptance(project, clip, entry, mode, accepted):
+def test_video_edits_check_actual_uploads_before_acceptance(project, clip, entry, mode, accepted, monkeypatch):
     store, pid, session = project
     with video_service(clip, mode) as (url, state):
         configs = ModelConfigs(store.local.repository)
@@ -269,15 +276,40 @@ def test_video_edits_check_actual_uploads_before_acceptance(project, clip, entry
         # conftest disables accidental discovery; explicitly enable loopback HTTP.
         probe = CapabilityProbe(transport=httpx.HTTPTransport())
         if entry == 'http':
+            pause_publication = mode == 'reference_only'
+            publishing, resume = Event(), Event()
+            if pause_publication:
+                publish = type(store)._publish_intent
+
+                def pause(projects, intent, *, validated_history):
+                    if intent.record.event and intent.record.event.source == 'background':
+                        publishing.set()
+                        assert resume.wait(10)
+                    return publish(projects, intent, validated_history=validated_history)
+
+                monkeypatch.setattr(type(store), '_publish_intent', pause)
             with TestClient(create_app(store.local, capability_probe=probe), headers={'X-OpenDirector-Request': '1',
                             'X-OpenDirector-Session': session, 'Accept-Language': 'en-US'}) as client:
                 path = f'/api/creation/projects/{pid}/tool-tasks'
                 response = client.post(path, json=value)
                 assert response.status_code == (202 if accepted else 409), response.text
                 if accepted:
+                    if pause_publication:
+                        try:
+                            assert publishing.wait(5)
+                            in_flight = client.get(path + '/' + value['id'])
+                            assert in_flight.status_code == 200, in_flight.text
+                            assert in_flight.json()['status'] == 'running'
+                            listed = client.get(path)
+                            assert listed.status_code == 200, listed.text
+                            assert [task['id'] for task in listed.json()['tasks']] == [value['id']]
+                        finally:
+                            resume.set()
                     deadline = time.monotonic() + 20
                     while time.monotonic() < deadline:
-                        task = client.get(path + '/' + value['id']).json()
+                        polled = client.get(path + '/' + value['id'])
+                        assert polled.status_code == 200, polled.text
+                        task = polled.json()
                         if task['status'] in {'succeeded', 'failed'}:
                             break
                         time.sleep(.02)

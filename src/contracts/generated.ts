@@ -69,7 +69,7 @@ export interface AssetProvenanceInput extends ContractInput {
   readonly sources?: ReadonlyArray<AssetRefInput>;
   readonly inputFingerprint?: string | null;
   readonly agentRunId?: string | null;
-  readonly agentRuntime?: "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | null;
+  readonly agentRuntime?: "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | null;
   readonly modelSnapshot?: ModelSnapshotInput | null;
   readonly prompt?: string | null;
   readonly importedFrom?: "generated" | "edited" | null;
@@ -152,7 +152,7 @@ export interface BatchCommandInput extends CommandBaseInput {
 }
 
 export interface BatchPayloadInput extends ContractInput {
-  readonly operations: ReadonlyArray<CanvasShowCommandOperationInput | CanvasMoveCommandOperationInput | CanvasUpdateCommandOperationInput | CanvasHideCommandOperationInput | CanvasMaterializeCommandOperationInput | CanvasApplyEditCommandOperationInput | CanvasConfigureCommandOperationInput | CanvasEditorAttachCommandOperationInput | CanvasEditorDetachCommandOperationInput | SpecCreateCommandOperationInput | SpecUpdateCommandOperationInput | SpecPromptCommandOperationInput | ReferenceAddCommandOperationInput | ReferenceUpdateCommandOperationInput | ReferenceRestoreCommandOperationInput | ReferenceRemoveCommandOperationInput | ResultSelectCommandOperationInput | EditorCreateCommandOperationInput | EditorSaveCommandOperationInput>;
+  readonly operations: ReadonlyArray<CanvasCreateGenerationCommandOperationInput | CanvasShowCommandOperationInput | CanvasMoveCommandOperationInput | CanvasUpdateCommandOperationInput | CanvasLayoutRunsCommandOperationInput | CanvasLayoutPipelinesCommandOperationInput | CanvasHideCommandOperationInput | CanvasMaterializeCommandOperationInput | CanvasApplyEditCommandOperationInput | CanvasConfigureCommandOperationInput | CanvasEditorAttachCommandOperationInput | CanvasEditorDetachCommandOperationInput | SpecCreateCommandOperationInput | SpecUpdateCommandOperationInput | SpecPromptCommandOperationInput | ReferenceAddCommandOperationInput | ReferenceUpdateCommandOperationInput | ReferenceRestoreCommandOperationInput | ReferenceRemoveCommandOperationInput | ResultSelectCommandOperationInput | EditorCreateCommandOperationInput | EditorSaveCommandOperationInput>;
 }
 
 export interface CameraFrameInput extends ContractInput {
@@ -201,13 +201,18 @@ export interface CanvasConfigureCommandOperationInput {
   readonly payload: CanvasConfigureInput;
 }
 
-export interface CanvasCreateGenerationInput extends ContractInput {
+export interface CanvasCreateGenerationInput extends CanvasPlacementInput {
   readonly spec: TextGenerationSpecInput | ImageGenerationSpecInput | VideoGenerationSpecInput | AudioGenerationSpecInput;
   readonly item: TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | GroupCanvasItemInput;
   readonly references?: ReadonlyArray<PinnedReferenceInput | FollowingReferenceInput>;
 }
 
 export interface CanvasCreateGenerationCommandInput extends CommandBaseInput {
+  readonly type: "canvas.createGeneration";
+  readonly payload: CanvasCreateGenerationInput;
+}
+
+export interface CanvasCreateGenerationCommandOperationInput {
   readonly type: "canvas.createGeneration";
   readonly payload: CanvasCreateGenerationInput;
 }
@@ -269,6 +274,26 @@ export interface CanvasItemVersionInput extends ObjectVersionInput {
   readonly objectType: "canvas_item";
 }
 
+export interface CanvasLayoutPipelinesCommandInput extends CommandBaseInput {
+  readonly type: "canvas.layoutPipelines";
+  readonly payload: EmptyPayloadInput;
+}
+
+export interface CanvasLayoutPipelinesCommandOperationInput {
+  readonly type: "canvas.layoutPipelines";
+  readonly payload: EmptyPayloadInput;
+}
+
+export interface CanvasLayoutRunsCommandInput extends CommandBaseInput {
+  readonly type: "canvas.layoutRuns";
+  readonly payload: EmptyPayloadInput;
+}
+
+export interface CanvasLayoutRunsCommandOperationInput {
+  readonly type: "canvas.layoutRuns";
+  readonly payload: EmptyPayloadInput;
+}
+
 export interface CanvasMaterializeInput extends ContractInput {
   readonly itemId: string;
   readonly asset: AssetRefInput;
@@ -299,12 +324,23 @@ export interface CanvasMoveCommandOperationInput {
   readonly payload: CanvasMoveInput;
 }
 
-export interface CanvasMoveItemInput extends ContractInput {
+export interface CanvasMoveItemInput extends CanvasPlacementInput {
   readonly itemId: string;
   readonly position: PointInput;
 }
 
-export interface CanvasPresentationUpdateInput extends ContractInput {
+export interface CanvasPlacementInput extends ContractInput {
+  readonly positionSpace?: "parent" | "canvas" | null;
+}
+
+export interface CanvasPlacementReceiptInput extends ContractInput {
+  readonly itemId: string;
+  readonly parentId: string | null;
+  readonly position: PointInput;
+  readonly canvasPosition: PointInput;
+}
+
+export interface CanvasPresentationUpdateInput extends CanvasPlacementInput {
   readonly itemId: string;
   readonly title?: string | null;
   readonly width?: number | null;
@@ -313,6 +349,9 @@ export interface CanvasPresentationUpdateInput extends ContractInput {
   readonly locked?: boolean | null;
   readonly color?: string | null;
   readonly parentId?: string | null;
+  readonly autoLayout?: "run" | "pipeline" | "free" | null;
+  readonly position?: PointInput | null;
+  readonly preserveCanvasPosition?: true | null;
 }
 
 export interface CanvasPublishMediaInput extends ContractInput {
@@ -333,7 +372,7 @@ export interface CanvasReferenceSourcesInput extends ContractInput {
   readonly pinned: PinnedReferenceSourceInput;
 }
 
-export interface CanvasShowInput extends ContractInput {
+export interface CanvasShowInput extends CanvasPlacementInput {
   readonly item: TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | GroupCanvasItemInput;
 }
 
@@ -411,6 +450,29 @@ export interface CommandReceiptInput extends ContractInput {
   readonly jobIds?: ReadonlyArray<string>;
   readonly issues?: ReadonlyArray<ContractIssueInput>;
   readonly eventCursor?: number | null;
+  readonly canvasPlacements?: ReadonlyArray<CanvasPlacementReceiptInput>;
+  readonly pipelineExecutionId?: string | null;
+}
+
+export interface CompiledPipelineGraphInput extends ContractInput {
+  readonly projectId: string;
+  readonly scope: GroupPipelineScopeInput | SelectionPipelineScopeInput | FromNodePipelineScopeInput;
+  readonly cachePolicy: "reuse" | "force_from_node" | "force_all";
+  readonly steps?: ReadonlyArray<CompiledPipelineStepInput>;
+  readonly topologicalOrder?: ReadonlyArray<string>;
+  readonly issues?: ReadonlyArray<PipelineStepIssueInput>;
+  readonly plannedNewJobs?: number;
+}
+
+export interface CompiledPipelineStepInput extends ContractInput {
+  readonly itemId: string;
+  readonly kind: "generation" | "assembly";
+  readonly upstreamItemIds?: ReadonlyArray<string>;
+  readonly inputFingerprint: string;
+  readonly cached?: boolean;
+  readonly cacheCandidateJobId?: string | null;
+  readonly cacheCandidateAssetId?: string | null;
+  readonly expectedVersions?: ReadonlyArray<ObjectVersionInput>;
 }
 
 export interface ContainerBindingInput extends ContractInput {
@@ -421,10 +483,11 @@ export interface ContractInput {
 }
 
 export interface ContractIssueInput extends ContractInput {
-  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "revision_conflict" | "role_restricted" | "missing_object" | "reference_invalid" | "image_quality_unsupported" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "capability_unavailable" | "capability_paused" | "capability_connection_changed" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota";
+  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "revision_conflict" | "role_restricted" | "canvas_run_layout_group" | "canvas_run_layout_conflict" | "canvas_run_layout_extent" | "canvas_run_layout_shared_object" | "missing_object" | "reference_invalid" | "image_quality_unsupported" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "higgsfield_model" | "higgsfield_key" | "higgsfield_output" | "higgsfield_parameters" | "higgsfield_mode" | "higgsfield_image" | "higgsfield_format" | "higgsfield_media_size" | "higgsfield_duration" | "higgsfield_reference_count" | "higgsfield_reference_changed" | "higgsfield_frames" | "higgsfield_references" | "higgsfield_prompt" | "capability_unavailable" | "capability_paused" | "capability_connection_changed" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota";
   readonly message: string;
   readonly objectId?: string | null;
   readonly field?: string | null;
+  readonly relatedObjectId?: string | null;
 }
 
 export interface CreationContractsInput extends ContractInput {
@@ -433,9 +496,9 @@ export interface CreationContractsInput extends ContractInput {
   readonly generationSpec: TextGenerationSpecInput | ImageGenerationSpecInput | VideoGenerationSpecInput | AudioGenerationSpecInput;
   readonly reference: PinnedReferenceInput | FollowingReferenceInput;
   readonly editorDocument: TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput;
-  readonly command: ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | CanvasPublishMediaCommandInput | TimelinePublishRenderCommandInput | NodeVersionApplyCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
+  readonly command: ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | GroupSavePlanCommandInput | GroupPublishRunCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasLayoutRunsCommandInput | CanvasLayoutPipelinesCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | CanvasPublishMediaCommandInput | TimelinePublishRenderCommandInput | PipelineStartCommandInput | PipelinePauseCommandInput | PipelineResumeCommandInput | PipelineCancelCommandInput | PipelineRetryCommandInput | PipelineAdoptCommandInput | NodeVersionApplyCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
   readonly receipt: CommandReceiptInput;
-  readonly query: ProjectQueryInput | ObjectQueryInput | VersionsQueryInput | AssetSearchQueryInput | AssetUsageQueryInput | CanvasStatusQueryInput | AssetPreviewQueryInput;
+  readonly query: ProjectQueryInput | ObjectQueryInput | VersionsQueryInput | AssetSearchQueryInput | AssetUsageQueryInput | CanvasStatusQueryInput | JobStatusQueryInput | AssetPreviewQueryInput | PipelinePlanQueryInput | PipelineExecutionQueryInput | PipelineExecutionsQueryInput;
   readonly event: ProjectEventInput;
   readonly job: JobInput;
   readonly result: ResultVersionInput;
@@ -552,6 +615,12 @@ export interface FollowingSourceInput extends ContractInput {
   readonly id: string;
 }
 
+export interface FromNodePipelineScopeInput extends ContractInput {
+  readonly kind: "from_node";
+  readonly itemId: string;
+  readonly groupId?: string | null;
+}
+
 export interface GenerationBindingInput extends ContractInput {
   readonly role: "generation";
   readonly objectRef: GenerationSpecRefInput;
@@ -597,9 +666,48 @@ export interface GenerationSubmitCommandInput extends CommandBaseInput {
   readonly payload: GenerationSubmitInput;
 }
 
+export interface GroupAssemblyInput extends ContractInput {
+  readonly timelineItemId: string;
+  readonly outputItemId: string;
+  readonly clips: ReadonlyArray<WorkflowClipInput>;
+  readonly requireTimelineGuides?: boolean;
+  readonly guideExemptItemId?: string | null;
+}
+
 export interface GroupCanvasItemInput extends CanvasItemBaseInput {
   readonly kind: "group";
+  readonly autoLayout?: "run" | "pipeline" | null;
+  readonly runPlan?: SegmentRunPlanInput | null;
+  readonly draftRunPlan?: SegmentRunPlanInput | null;
+  readonly runPlanItemId?: string | null;
+  readonly runDefinitionId?: string | null;
+  readonly runPlanLocale?: "zh-CN" | "en-US" | null;
+  readonly runPlanNotes?: string | null;
+  readonly assembly?: GroupAssemblyInput | null;
   readonly binding?: ContainerBindingInput;
+}
+
+export interface GroupPipelineScopeInput extends ContractInput {
+  readonly kind: "group";
+  readonly groupId: string;
+}
+
+export interface GroupPlanDraftInput extends ContractInput {
+  readonly groupId: string;
+  readonly plan: SegmentRunPlanInput;
+  readonly assembly: GroupAssemblyInput;
+  readonly planLocale?: "zh-CN" | "en-US";
+  readonly planNotes?: string;
+}
+
+export interface GroupPublishRunCommandInput extends CommandBaseInput {
+  readonly type: "group.publishRun";
+  readonly payload: GroupPlanDraftInput;
+}
+
+export interface GroupSavePlanCommandInput extends CommandBaseInput {
+  readonly type: "group.saveRunPlan";
+  readonly payload: GroupPlanDraftInput;
 }
 
 export interface HistoryRedoCommandInput extends CommandBaseInput {
@@ -694,7 +802,8 @@ export interface ImageParametersInput extends ContractInput {
   readonly quality?: "auto" | "low" | "medium" | "high";
   readonly size?: string;
   readonly aspectRatio?: string | null;
-  readonly preset?: "none" | "product-views";
+  readonly preset?: string;
+  readonly faceEmphasis?: boolean;
   readonly responseFormat?: "url";
   readonly outputFormat?: "png";
 }
@@ -713,8 +822,11 @@ export interface InputRulesInput extends ContractInput {
   readonly maxAudios: number;
   readonly imageBytes: number;
   readonly videoBytes: number;
+  readonly audioBytes?: number | null;
+  readonly referenceMediaMinSeconds?: number | null;
+  readonly referenceMediaSeconds?: number | null;
   readonly requestBytes: number;
-  readonly videoModes: ReadonlyArray<"first_frame" | "reference" | "continuation">;
+  readonly videoModes: ReadonlyArray<"first_frame" | "reference" | "continuation" | "control">;
   readonly imageOutputs?: ReadonlyArray<ImageOutputInput>;
   readonly imageQualities?: ReadonlyArray<"auto" | "low" | "medium" | "high"> | null;
   readonly outputResolutions?: ReadonlyArray<string>;
@@ -730,6 +842,7 @@ export interface InputSnapshotInput extends ContractInput {
   readonly spec: TextGenerationSpecInput | ImageGenerationSpecInput | VideoGenerationSpecInput | AudioGenerationSpecInput;
   readonly model: ModelSnapshotInput;
   readonly references?: ReadonlyArray<ResolvedReferenceInput>;
+  readonly presetPrompt?: string | null;
 }
 
 export interface JobInput extends ProjectEntityInput {
@@ -784,6 +897,13 @@ export interface JobRecoverCommandInput extends CommandBaseInput {
   readonly payload: JobControlInput;
 }
 
+export interface JobStatusQueryInput extends QueryBaseInput {
+  readonly type: "job.status";
+  readonly objectIds?: ReadonlyArray<string>;
+  readonly waitSeconds?: number;
+  readonly until?: "all" | "any";
+}
+
 export type JsonValueInput = unknown;
 
 export interface LayerContentBaseInput extends ContractInput {
@@ -818,7 +938,7 @@ export interface MediaCanvasItemInput extends CanvasItemBaseInput {
 }
 
 export interface MediaEditDataInput extends ContractInput {
-  readonly tool: "layers" | "crop" | "smart-edit" | "outpaint" | "cutout" | "inpainting-remove" | "image-hd" | "view-control" | "lighting" | "layer-decompose" | "panorama" | "product-replacement" | "multi-size" | "dynamic-poster" | "ecommerce-main" | "image-presets" | "grid-split" | "composition" | "annotation" | "video-edit" | "video-extend" | "video-partial-reshoot" | "video-upscale" | "video-frame-interpolation" | "video-depth-capture" | "video-subtitle-erasure" | "video-matting" | "video-crop" | "video-translation" | "extract-audio" | "audio-separation" | "video-trim" | "audio-trim" | "video-frame-capture" | "director-stage";
+  readonly tool: "layers" | "crop" | "smart-edit" | "outpaint" | "cutout" | "inpainting-remove" | "image-hd" | "view-control" | "lighting" | "layer-decompose" | "panorama" | "product-replacement" | "multi-size" | "dynamic-poster" | "ecommerce-main" | "image-presets" | "grid-split" | "composition" | "annotation" | "video-edit" | "video-extend" | "video-partial-reshoot" | "video-upscale" | "video-frame-interpolation" | "video-depth-capture" | "video-subtitle-erasure" | "video-matting" | "video-crop" | "video-translation" | "video-mask-composite" | "extract-audio" | "audio-separation" | "video-trim" | "audio-trim" | "video-frame-capture" | "director-stage";
   readonly sources?: ReadonlyArray<AssetRefInput>;
   readonly sourceItems?: ReadonlyArray<string>;
   readonly parameters?: Readonly<Record<string, string | boolean | number>>;
@@ -840,6 +960,8 @@ export interface MediaMetadataInput extends ContractInput {
   readonly hasAudio?: boolean | null;
   readonly sampleRate?: number | null;
   readonly channels?: number | null;
+  readonly videoCodec?: string | null;
+  readonly audioCodecs?: ReadonlyArray<string> | null;
 }
 
 export interface MediaPublicationOutputInput extends ContractInput {
@@ -882,10 +1004,10 @@ export interface ModelConnectionInput extends ContractInput {
   readonly url: string;
   readonly modelId: string;
   readonly connectionType: "api" | "self_hosted";
-  readonly protocol: "openai" | "volcengine" | "bigmodel_video" | "kling_video" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score";
+  readonly protocol: "openai" | "volcengine" | "higgsfield_open" | "bigmodel_video" | "kling_video" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score";
   readonly authMode: "none" | "bearer";
   readonly proxyMode?: "system" | "direct";
-  readonly inputModalities?: ReadonlyArray<"text" | "image"> | null;
+  readonly inputModalities?: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
   readonly videoAdapter?: "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
   readonly videoCapabilities?: VideoCapabilitiesInput | null;
 }
@@ -895,10 +1017,10 @@ export interface ModelSnapshotInput extends ContractInput {
   readonly kind: "agent" | "image" | "video" | "audio" | "vision";
   readonly modelId: string;
   readonly url: string;
-  readonly protocol: "openai" | "volcengine" | "bigmodel_video" | "kling_video" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score";
+  readonly protocol: "openai" | "volcengine" | "higgsfield_open" | "bigmodel_video" | "kling_video" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score";
   readonly connectionType: "api" | "self_hosted";
   readonly proxyMode?: "system" | "direct";
-  readonly inputModalities?: ReadonlyArray<"text" | "image"> | null;
+  readonly inputModalities?: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
   readonly videoAdapter?: "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
   readonly inputRules?: InputRulesInput | null;
 }
@@ -980,6 +1102,83 @@ export interface PinnedReferenceSourceInput extends ContractInput {
   readonly binding?: "pinned";
   readonly source: AssetRefInput;
   readonly sourceVersion: CanvasItemVersionInput;
+}
+
+export interface PipelineAdoptInput extends ContractInput {
+  readonly executionId: string;
+  readonly itemId: string;
+  readonly jobId: string;
+}
+
+export interface PipelineAdoptCommandInput extends CommandBaseInput {
+  readonly type: "pipeline.adopt";
+  readonly payload: PipelineAdoptInput;
+}
+
+export interface PipelineCancelCommandInput extends CommandBaseInput {
+  readonly type: "pipeline.cancel";
+  readonly payload: PipelineControlInput;
+}
+
+export interface PipelineControlInput extends ContractInput {
+  readonly executionId: string;
+}
+
+export interface PipelineExecutionQueryInput extends QueryBaseInput {
+  readonly type: "pipeline.execution.get";
+  readonly objectId: string;
+}
+
+export interface PipelineExecutionsQueryInput extends QueryBaseInput {
+  readonly type: "pipeline.executions.list";
+  readonly groupId?: string | null;
+}
+
+export interface PipelinePauseCommandInput extends CommandBaseInput {
+  readonly type: "pipeline.pause";
+  readonly payload: PipelineControlInput;
+}
+
+export interface PipelinePlanQueryInput extends QueryBaseInput {
+  readonly type: "pipeline.plan";
+  readonly scope: GroupPipelineScopeInput | SelectionPipelineScopeInput | FromNodePipelineScopeInput;
+  readonly cachePolicy?: "reuse" | "force_from_node" | "force_all";
+  readonly forceFromItemId?: string | null;
+}
+
+export interface PipelineResumeCommandInput extends CommandBaseInput {
+  readonly type: "pipeline.resume";
+  readonly payload: PipelineControlInput;
+}
+
+export interface PipelineRetryInput extends ContractInput {
+  readonly executionId: string;
+  readonly stopOnFailure?: boolean;
+  readonly maxConcurrency?: number;
+}
+
+export interface PipelineRetryCommandInput extends CommandBaseInput {
+  readonly type: "pipeline.retry";
+  readonly payload: PipelineRetryInput;
+}
+
+export interface PipelineStartInput extends ContractInput {
+  readonly scope: GroupPipelineScopeInput | SelectionPipelineScopeInput | FromNodePipelineScopeInput;
+  readonly cachePolicy?: "reuse" | "force_from_node" | "force_all";
+  readonly forceFromItemId?: string | null;
+  readonly stopOnFailure?: boolean;
+  readonly maxConcurrency?: number;
+}
+
+export interface PipelineStartCommandInput extends CommandBaseInput {
+  readonly type: "pipeline.start";
+  readonly payload: PipelineStartInput;
+}
+
+export interface PipelineStepIssueInput extends ContractInput {
+  readonly code: string;
+  readonly message: string;
+  readonly itemId?: string | null;
 }
 
 export interface PlayheadInput extends ContractInput {
@@ -1095,7 +1294,7 @@ export interface ReferenceAddCommandOperationInput {
 
 export interface ReferenceBaseInput extends ProjectEntityInput {
   readonly targetSpecId: string;
-  readonly role?: "reference" | "first_frame" | "last_frame" | "continuation";
+  readonly role?: "reference" | "first_frame" | "last_frame" | "continuation" | "control";
   readonly order?: number;
   readonly active?: boolean;
 }
@@ -1140,7 +1339,7 @@ export interface ReferenceWriteInput extends ContractInput {
 
 export interface ResolvedReferenceInput extends ContractInput {
   readonly referenceId: string;
-  readonly role: "reference" | "first_frame" | "last_frame" | "continuation";
+  readonly role: "reference" | "first_frame" | "last_frame" | "continuation" | "control";
   readonly asset: AssetRefInput;
   readonly metadata: MediaMetadataInput;
   readonly sourceVersion?: ObjectVersionInput | null;
@@ -1180,11 +1379,48 @@ export interface ResultVersionInput extends ProjectEntityInput {
   readonly inputFingerprint: string;
 }
 
+export interface SegmentRunAnchorInput {
+  readonly kind: "anchor";
+}
+
+export interface SegmentRunContinuationInput {
+  readonly kind: "continuation";
+  readonly upstreamItemId: string;
+  readonly sourceFrames: readonly [number, number];
+}
+
+export interface SegmentRunGeneratedInput {
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly kind: "generated";
+  readonly itemId: string;
+  readonly shot: string;
+  readonly step: SegmentRunAnchorInput | SegmentRunContinuationInput;
+}
+
+export interface SegmentRunPlanInput extends ContractInput {
+  readonly source: AssetRefInput;
+  readonly fps: number;
+  readonly frameCount: number;
+  readonly entries: ReadonlyArray<SegmentRunSourceInput | SegmentRunGeneratedInput>;
+}
+
+export interface SegmentRunSourceInput {
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly kind: "source";
+}
+
 export interface SelectionBoxInput extends ContractInput {
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
+}
+
+export interface SelectionPipelineScopeInput extends ContractInput {
+  readonly kind: "selection";
+  readonly itemIds: ReadonlyArray<string>;
 }
 
 export interface SpecCreateCommandInput extends CommandBaseInput {
@@ -1584,7 +1820,7 @@ export interface VideoOutputInput {
 
 export interface VideoParametersInput extends ContractInput {
   readonly generateAudio?: boolean;
-  readonly videoMode?: "first_frame" | "reference" | "continuation";
+  readonly videoMode?: "first_frame" | "reference" | "continuation" | "control";
   readonly durationSeconds?: number | null;
   readonly aspectRatio?: string | null;
   readonly resolution?: string;
@@ -1629,6 +1865,14 @@ export interface VoiceSelectionInput extends ContractInput {
   readonly refText?: string | null;
 }
 
+export interface WorkflowClipInput extends ContractInput {
+  readonly itemId: string;
+  readonly inFrame: number;
+  readonly outFrame: number;
+  readonly reverse?: boolean;
+  readonly frameLimit?: number | null;
+}
+
 export type CanvasItemInput = TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | GroupCanvasItemInput;
 
 export type GenerationSpecInput = TextGenerationSpecInput | ImageGenerationSpecInput | VideoGenerationSpecInput | AudioGenerationSpecInput;
@@ -1637,7 +1881,7 @@ export type ReferenceInput = PinnedReferenceInput | FollowingReferenceInput;
 
 export type EditorDocumentInput = TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput;
 
-export type CommandInput = ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | CanvasPublishMediaCommandInput | TimelinePublishRenderCommandInput | NodeVersionApplyCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
+export type CommandInput = ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | GroupSavePlanCommandInput | GroupPublishRunCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasLayoutRunsCommandInput | CanvasLayoutPipelinesCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | CanvasPublishMediaCommandInput | TimelinePublishRenderCommandInput | PipelineStartCommandInput | PipelinePauseCommandInput | PipelineResumeCommandInput | PipelineCancelCommandInput | PipelineRetryCommandInput | PipelineAdoptCommandInput | NodeVersionApplyCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
 
 export type ExecutionParametersInput = TextExecutionInput | ImageExecutionInput | VideoExecutionInput | AudioExecutionInput;
 
@@ -1649,7 +1893,7 @@ export type RoleActionInput = "configure_generation" | "save_manual_text" | "upl
 
 export type ModelKindInput = "agent" | "image" | "video" | "audio" | "vision";
 
-export type VideoModeInput = "first_frame" | "reference" | "continuation";
+export type VideoModeInput = "first_frame" | "reference" | "continuation" | "control";
 
 export interface ArtifactPublish extends Contract {
   readonly path: string;
@@ -1718,7 +1962,7 @@ export interface AssetProvenance extends Contract {
   readonly sources: ReadonlyArray<AssetRef>;
   readonly inputFingerprint: string | null;
   readonly agentRunId: string | null;
-  readonly agentRuntime: "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | null;
+  readonly agentRuntime: "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | null;
   readonly modelSnapshot: ModelSnapshot | null;
   readonly prompt: string | null;
   readonly importedFrom: "generated" | "edited" | null;
@@ -1801,7 +2045,7 @@ export interface BatchCommand extends CommandBase {
 }
 
 export interface BatchPayload extends Contract {
-  readonly operations: ReadonlyArray<CanvasShowCommandOperation | CanvasMoveCommandOperation | CanvasUpdateCommandOperation | CanvasHideCommandOperation | CanvasMaterializeCommandOperation | CanvasApplyEditCommandOperation | CanvasConfigureCommandOperation | CanvasEditorAttachCommandOperation | CanvasEditorDetachCommandOperation | SpecCreateCommandOperation | SpecUpdateCommandOperation | SpecPromptCommandOperation | ReferenceAddCommandOperation | ReferenceUpdateCommandOperation | ReferenceRestoreCommandOperation | ReferenceRemoveCommandOperation | ResultSelectCommandOperation | EditorCreateCommandOperation | EditorSaveCommandOperation>;
+  readonly operations: ReadonlyArray<CanvasCreateGenerationCommandOperation | CanvasShowCommandOperation | CanvasMoveCommandOperation | CanvasUpdateCommandOperation | CanvasLayoutRunsCommandOperation | CanvasLayoutPipelinesCommandOperation | CanvasHideCommandOperation | CanvasMaterializeCommandOperation | CanvasApplyEditCommandOperation | CanvasConfigureCommandOperation | CanvasEditorAttachCommandOperation | CanvasEditorDetachCommandOperation | SpecCreateCommandOperation | SpecUpdateCommandOperation | SpecPromptCommandOperation | ReferenceAddCommandOperation | ReferenceUpdateCommandOperation | ReferenceRestoreCommandOperation | ReferenceRemoveCommandOperation | ResultSelectCommandOperation | EditorCreateCommandOperation | EditorSaveCommandOperation>;
 }
 
 export interface CameraFrame extends Contract {
@@ -1850,13 +2094,18 @@ export interface CanvasConfigureCommandOperation {
   readonly payload: CanvasConfigure;
 }
 
-export interface CanvasCreateGeneration extends Contract {
+export interface CanvasCreateGeneration extends CanvasPlacement {
   readonly spec: TextGenerationSpec | ImageGenerationSpec | VideoGenerationSpec | AudioGenerationSpec;
   readonly item: TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | GroupCanvasItem;
   readonly references: ReadonlyArray<PinnedReference | FollowingReference>;
 }
 
 export interface CanvasCreateGenerationCommand extends CommandBase {
+  readonly type: "canvas.createGeneration";
+  readonly payload: CanvasCreateGeneration;
+}
+
+export interface CanvasCreateGenerationCommandOperation {
   readonly type: "canvas.createGeneration";
   readonly payload: CanvasCreateGeneration;
 }
@@ -1918,6 +2167,26 @@ export interface CanvasItemVersion extends ObjectVersion {
   readonly objectType: "canvas_item";
 }
 
+export interface CanvasLayoutPipelinesCommand extends CommandBase {
+  readonly type: "canvas.layoutPipelines";
+  readonly payload: EmptyPayload;
+}
+
+export interface CanvasLayoutPipelinesCommandOperation {
+  readonly type: "canvas.layoutPipelines";
+  readonly payload: EmptyPayload;
+}
+
+export interface CanvasLayoutRunsCommand extends CommandBase {
+  readonly type: "canvas.layoutRuns";
+  readonly payload: EmptyPayload;
+}
+
+export interface CanvasLayoutRunsCommandOperation {
+  readonly type: "canvas.layoutRuns";
+  readonly payload: EmptyPayload;
+}
+
 export interface CanvasMaterialize extends Contract {
   readonly itemId: string;
   readonly asset: AssetRef;
@@ -1948,12 +2217,23 @@ export interface CanvasMoveCommandOperation {
   readonly payload: CanvasMove;
 }
 
-export interface CanvasMoveItem extends Contract {
+export interface CanvasMoveItem extends CanvasPlacement {
   readonly itemId: string;
   readonly position: Point;
 }
 
-export interface CanvasPresentationUpdate extends Contract {
+export interface CanvasPlacement extends Contract {
+  readonly positionSpace?: "parent" | "canvas" | null;
+}
+
+export interface CanvasPlacementReceipt extends Contract {
+  readonly itemId: string;
+  readonly parentId: string | null;
+  readonly position: Point;
+  readonly canvasPosition: Point;
+}
+
+export interface CanvasPresentationUpdate extends CanvasPlacement {
   readonly itemId: string;
   readonly title: string | null;
   readonly width: number | null;
@@ -1962,6 +2242,9 @@ export interface CanvasPresentationUpdate extends Contract {
   readonly locked: boolean | null;
   readonly color?: string | null;
   readonly parentId: string | null;
+  readonly autoLayout?: "run" | "pipeline" | "free" | null;
+  readonly position?: Point | null;
+  readonly preserveCanvasPosition?: true | null;
 }
 
 export interface CanvasPublishMedia extends Contract {
@@ -1982,7 +2265,7 @@ export interface CanvasReferenceSources extends Contract {
   readonly pinned: PinnedReferenceSource;
 }
 
-export interface CanvasShow extends Contract {
+export interface CanvasShow extends CanvasPlacement {
   readonly item: TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | GroupCanvasItem;
 }
 
@@ -2060,6 +2343,29 @@ export interface CommandReceipt extends Contract {
   readonly jobIds: ReadonlyArray<string>;
   readonly issues: ReadonlyArray<ContractIssue>;
   readonly eventCursor: number | null;
+  readonly canvasPlacements?: ReadonlyArray<CanvasPlacementReceipt>;
+  readonly pipelineExecutionId?: string | null;
+}
+
+export interface CompiledPipelineGraph extends Contract {
+  readonly projectId: string;
+  readonly scope: GroupPipelineScope | SelectionPipelineScope | FromNodePipelineScope;
+  readonly cachePolicy: "reuse" | "force_from_node" | "force_all";
+  readonly steps: ReadonlyArray<CompiledPipelineStep>;
+  readonly topologicalOrder: ReadonlyArray<string>;
+  readonly issues: ReadonlyArray<PipelineStepIssue>;
+  readonly plannedNewJobs: number;
+}
+
+export interface CompiledPipelineStep extends Contract {
+  readonly itemId: string;
+  readonly kind: "generation" | "assembly";
+  readonly upstreamItemIds: ReadonlyArray<string>;
+  readonly inputFingerprint: string;
+  readonly cached: boolean;
+  readonly cacheCandidateJobId?: string | null;
+  readonly cacheCandidateAssetId?: string | null;
+  readonly expectedVersions: ReadonlyArray<ObjectVersion>;
 }
 
 export interface ContainerBinding extends Contract {
@@ -2070,10 +2376,11 @@ export interface Contract {
 }
 
 export interface ContractIssue extends Contract {
-  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "revision_conflict" | "role_restricted" | "missing_object" | "reference_invalid" | "image_quality_unsupported" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "capability_unavailable" | "capability_paused" | "capability_connection_changed" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota";
+  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "revision_conflict" | "role_restricted" | "canvas_run_layout_group" | "canvas_run_layout_conflict" | "canvas_run_layout_extent" | "canvas_run_layout_shared_object" | "missing_object" | "reference_invalid" | "image_quality_unsupported" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "higgsfield_model" | "higgsfield_key" | "higgsfield_output" | "higgsfield_parameters" | "higgsfield_mode" | "higgsfield_image" | "higgsfield_format" | "higgsfield_media_size" | "higgsfield_duration" | "higgsfield_reference_count" | "higgsfield_reference_changed" | "higgsfield_frames" | "higgsfield_references" | "higgsfield_prompt" | "capability_unavailable" | "capability_paused" | "capability_connection_changed" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota";
   readonly message: string;
   readonly objectId: string | null;
   readonly field: string | null;
+  readonly relatedObjectId?: string | null;
 }
 
 export interface CreationContracts extends Contract {
@@ -2082,9 +2389,9 @@ export interface CreationContracts extends Contract {
   readonly generationSpec: TextGenerationSpec | ImageGenerationSpec | VideoGenerationSpec | AudioGenerationSpec;
   readonly reference: PinnedReference | FollowingReference;
   readonly editorDocument: TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument;
-  readonly command: ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | CanvasPublishMediaCommand | TimelinePublishRenderCommand | NodeVersionApplyCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
+  readonly command: ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | GroupSavePlanCommand | GroupPublishRunCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasLayoutRunsCommand | CanvasLayoutPipelinesCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | CanvasPublishMediaCommand | TimelinePublishRenderCommand | PipelineStartCommand | PipelinePauseCommand | PipelineResumeCommand | PipelineCancelCommand | PipelineRetryCommand | PipelineAdoptCommand | NodeVersionApplyCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
   readonly receipt: CommandReceipt;
-  readonly query: ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery | CanvasStatusQuery | AssetPreviewQuery;
+  readonly query: ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery | CanvasStatusQuery | JobStatusQuery | AssetPreviewQuery | PipelinePlanQuery | PipelineExecutionQuery | PipelineExecutionsQuery;
   readonly event: ProjectEvent;
   readonly job: Job;
   readonly result: ResultVersion;
@@ -2201,6 +2508,12 @@ export interface FollowingSource extends Contract {
   readonly id: string;
 }
 
+export interface FromNodePipelineScope extends Contract {
+  readonly kind: "from_node";
+  readonly itemId: string;
+  readonly groupId?: string | null;
+}
+
 export interface GenerationBinding extends Contract {
   readonly role: "generation";
   readonly objectRef: GenerationSpecRef;
@@ -2246,9 +2559,48 @@ export interface GenerationSubmitCommand extends CommandBase {
   readonly payload: GenerationSubmit;
 }
 
+export interface GroupAssembly extends Contract {
+  readonly timelineItemId: string;
+  readonly outputItemId: string;
+  readonly clips: ReadonlyArray<WorkflowClip>;
+  readonly requireTimelineGuides?: boolean;
+  readonly guideExemptItemId?: string | null;
+}
+
 export interface GroupCanvasItem extends CanvasItemBase {
   readonly kind: "group";
+  readonly autoLayout?: "run" | "pipeline" | null;
+  readonly runPlan?: SegmentRunPlan | null;
+  readonly draftRunPlan?: SegmentRunPlan | null;
+  readonly runPlanItemId?: string | null;
+  readonly runDefinitionId?: string | null;
+  readonly runPlanLocale?: "zh-CN" | "en-US" | null;
+  readonly runPlanNotes?: string | null;
+  readonly assembly?: GroupAssembly | null;
   readonly binding: ContainerBinding;
+}
+
+export interface GroupPipelineScope extends Contract {
+  readonly kind: "group";
+  readonly groupId: string;
+}
+
+export interface GroupPlanDraft extends Contract {
+  readonly groupId: string;
+  readonly plan: SegmentRunPlan;
+  readonly assembly: GroupAssembly;
+  readonly planLocale: "zh-CN" | "en-US";
+  readonly planNotes: string;
+}
+
+export interface GroupPublishRunCommand extends CommandBase {
+  readonly type: "group.publishRun";
+  readonly payload: GroupPlanDraft;
+}
+
+export interface GroupSavePlanCommand extends CommandBase {
+  readonly type: "group.saveRunPlan";
+  readonly payload: GroupPlanDraft;
 }
 
 export interface HistoryRedoCommand extends CommandBase {
@@ -2343,7 +2695,8 @@ export interface ImageParameters extends Contract {
   readonly quality?: "auto" | "low" | "medium" | "high";
   readonly size: string;
   readonly aspectRatio: string | null;
-  readonly preset: "none" | "product-views";
+  readonly preset: string;
+  readonly faceEmphasis?: boolean;
   readonly responseFormat: "url";
   readonly outputFormat: "png";
 }
@@ -2362,8 +2715,11 @@ export interface InputRules extends Contract {
   readonly maxAudios: number;
   readonly imageBytes: number;
   readonly videoBytes: number;
+  readonly audioBytes?: number | null;
+  readonly referenceMediaMinSeconds?: number | null;
+  readonly referenceMediaSeconds?: number | null;
   readonly requestBytes: number;
-  readonly videoModes: ReadonlyArray<"first_frame" | "reference" | "continuation">;
+  readonly videoModes: ReadonlyArray<"first_frame" | "reference" | "continuation" | "control">;
   readonly imageOutputs: ReadonlyArray<ImageOutput>;
   readonly imageQualities?: ReadonlyArray<"auto" | "low" | "medium" | "high"> | null;
   readonly outputResolutions: ReadonlyArray<string>;
@@ -2379,6 +2735,7 @@ export interface InputSnapshot extends Contract {
   readonly spec: TextGenerationSpec | ImageGenerationSpec | VideoGenerationSpec | AudioGenerationSpec;
   readonly model: ModelSnapshot;
   readonly references: ReadonlyArray<ResolvedReference>;
+  readonly presetPrompt?: string | null;
 }
 
 export interface Job extends ProjectEntity {
@@ -2433,6 +2790,13 @@ export interface JobRecoverCommand extends CommandBase {
   readonly payload: JobControl;
 }
 
+export interface JobStatusQuery extends QueryBase {
+  readonly type: "job.status";
+  readonly objectIds: ReadonlyArray<string>;
+  readonly waitSeconds: number;
+  readonly until: "all" | "any";
+}
+
 export type JsonValue = unknown;
 
 export interface LayerContentBase extends Contract {
@@ -2467,7 +2831,7 @@ export interface MediaCanvasItem extends CanvasItemBase {
 }
 
 export interface MediaEditData extends Contract {
-  readonly tool: "layers" | "crop" | "smart-edit" | "outpaint" | "cutout" | "inpainting-remove" | "image-hd" | "view-control" | "lighting" | "layer-decompose" | "panorama" | "product-replacement" | "multi-size" | "dynamic-poster" | "ecommerce-main" | "image-presets" | "grid-split" | "composition" | "annotation" | "video-edit" | "video-extend" | "video-partial-reshoot" | "video-upscale" | "video-frame-interpolation" | "video-depth-capture" | "video-subtitle-erasure" | "video-matting" | "video-crop" | "video-translation" | "extract-audio" | "audio-separation" | "video-trim" | "audio-trim" | "video-frame-capture" | "director-stage";
+  readonly tool: "layers" | "crop" | "smart-edit" | "outpaint" | "cutout" | "inpainting-remove" | "image-hd" | "view-control" | "lighting" | "layer-decompose" | "panorama" | "product-replacement" | "multi-size" | "dynamic-poster" | "ecommerce-main" | "image-presets" | "grid-split" | "composition" | "annotation" | "video-edit" | "video-extend" | "video-partial-reshoot" | "video-upscale" | "video-frame-interpolation" | "video-depth-capture" | "video-subtitle-erasure" | "video-matting" | "video-crop" | "video-translation" | "video-mask-composite" | "extract-audio" | "audio-separation" | "video-trim" | "audio-trim" | "video-frame-capture" | "director-stage";
   readonly sources: ReadonlyArray<AssetRef>;
   readonly sourceItems: ReadonlyArray<string>;
   readonly parameters: Readonly<Record<string, string | boolean | number>>;
@@ -2489,6 +2853,8 @@ export interface MediaMetadata extends Contract {
   readonly hasAudio: boolean | null;
   readonly sampleRate: number | null;
   readonly channels: number | null;
+  readonly videoCodec?: string | null;
+  readonly audioCodecs?: ReadonlyArray<string> | null;
 }
 
 export interface MediaPublicationOutput extends Contract {
@@ -2530,10 +2896,10 @@ export interface ModelConnection extends Contract {
   readonly url: string;
   readonly modelId: string;
   readonly connectionType: "api" | "self_hosted";
-  readonly protocol: "openai" | "volcengine" | "bigmodel_video" | "kling_video" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score";
+  readonly protocol: "openai" | "volcengine" | "higgsfield_open" | "bigmodel_video" | "kling_video" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score";
   readonly authMode: "none" | "bearer";
   readonly proxyMode: "system" | "direct";
-  readonly inputModalities: ReadonlyArray<"text" | "image"> | null;
+  readonly inputModalities: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
   readonly videoAdapter: "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
   readonly videoCapabilities: VideoCapabilities | null;
 }
@@ -2543,10 +2909,10 @@ export interface ModelSnapshot extends Contract {
   readonly kind: "agent" | "image" | "video" | "audio" | "vision";
   readonly modelId: string;
   readonly url: string;
-  readonly protocol: "openai" | "volcengine" | "bigmodel_video" | "kling_video" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score";
+  readonly protocol: "openai" | "volcengine" | "higgsfield_open" | "bigmodel_video" | "kling_video" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score";
   readonly connectionType: "api" | "self_hosted";
   readonly proxyMode?: "system" | "direct";
-  readonly inputModalities?: ReadonlyArray<"text" | "image"> | null;
+  readonly inputModalities?: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
   readonly videoAdapter: "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
   readonly inputRules: InputRules | null;
 }
@@ -2628,6 +2994,83 @@ export interface PinnedReferenceSource extends Contract {
   readonly binding: "pinned";
   readonly source: AssetRef;
   readonly sourceVersion: CanvasItemVersion;
+}
+
+export interface PipelineAdopt extends Contract {
+  readonly executionId: string;
+  readonly itemId: string;
+  readonly jobId: string;
+}
+
+export interface PipelineAdoptCommand extends CommandBase {
+  readonly type: "pipeline.adopt";
+  readonly payload: PipelineAdopt;
+}
+
+export interface PipelineCancelCommand extends CommandBase {
+  readonly type: "pipeline.cancel";
+  readonly payload: PipelineControl;
+}
+
+export interface PipelineControl extends Contract {
+  readonly executionId: string;
+}
+
+export interface PipelineExecutionQuery extends QueryBase {
+  readonly type: "pipeline.execution.get";
+  readonly objectId: string;
+}
+
+export interface PipelineExecutionsQuery extends QueryBase {
+  readonly type: "pipeline.executions.list";
+  readonly groupId?: string | null;
+}
+
+export interface PipelinePauseCommand extends CommandBase {
+  readonly type: "pipeline.pause";
+  readonly payload: PipelineControl;
+}
+
+export interface PipelinePlanQuery extends QueryBase {
+  readonly type: "pipeline.plan";
+  readonly scope: GroupPipelineScope | SelectionPipelineScope | FromNodePipelineScope;
+  readonly cachePolicy: "reuse" | "force_from_node" | "force_all";
+  readonly forceFromItemId?: string | null;
+}
+
+export interface PipelineResumeCommand extends CommandBase {
+  readonly type: "pipeline.resume";
+  readonly payload: PipelineControl;
+}
+
+export interface PipelineRetry extends Contract {
+  readonly executionId: string;
+  readonly stopOnFailure: boolean;
+  readonly maxConcurrency: number;
+}
+
+export interface PipelineRetryCommand extends CommandBase {
+  readonly type: "pipeline.retry";
+  readonly payload: PipelineRetry;
+}
+
+export interface PipelineStart extends Contract {
+  readonly scope: GroupPipelineScope | SelectionPipelineScope | FromNodePipelineScope;
+  readonly cachePolicy: "reuse" | "force_from_node" | "force_all";
+  readonly forceFromItemId?: string | null;
+  readonly stopOnFailure: boolean;
+  readonly maxConcurrency: number;
+}
+
+export interface PipelineStartCommand extends CommandBase {
+  readonly type: "pipeline.start";
+  readonly payload: PipelineStart;
+}
+
+export interface PipelineStepIssue extends Contract {
+  readonly code: string;
+  readonly message: string;
+  readonly itemId?: string | null;
 }
 
 export interface Playhead extends Contract {
@@ -2743,7 +3186,7 @@ export interface ReferenceAddCommandOperation {
 
 export interface ReferenceBase extends ProjectEntity {
   readonly targetSpecId: string;
-  readonly role: "reference" | "first_frame" | "last_frame" | "continuation";
+  readonly role: "reference" | "first_frame" | "last_frame" | "continuation" | "control";
   readonly order: number;
   readonly active: boolean;
 }
@@ -2788,7 +3231,7 @@ export interface ReferenceWrite extends Contract {
 
 export interface ResolvedReference extends Contract {
   readonly referenceId: string;
-  readonly role: "reference" | "first_frame" | "last_frame" | "continuation";
+  readonly role: "reference" | "first_frame" | "last_frame" | "continuation" | "control";
   readonly asset: AssetRef;
   readonly metadata: MediaMetadata;
   readonly sourceVersion: ObjectVersion | null;
@@ -2828,11 +3271,48 @@ export interface ResultVersion extends ProjectEntity {
   readonly inputFingerprint: string;
 }
 
+export interface SegmentRunAnchor {
+  readonly kind: "anchor";
+}
+
+export interface SegmentRunContinuation {
+  readonly kind: "continuation";
+  readonly upstreamItemId: string;
+  readonly sourceFrames: readonly [number, number];
+}
+
+export interface SegmentRunGenerated {
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly kind: "generated";
+  readonly itemId: string;
+  readonly shot: string;
+  readonly step: SegmentRunAnchor | SegmentRunContinuation;
+}
+
+export interface SegmentRunPlan extends Contract {
+  readonly source: AssetRef;
+  readonly fps: number;
+  readonly frameCount: number;
+  readonly entries: ReadonlyArray<SegmentRunSource | SegmentRunGenerated>;
+}
+
+export interface SegmentRunSource {
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly kind: "source";
+}
+
 export interface SelectionBox extends Contract {
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
+}
+
+export interface SelectionPipelineScope extends Contract {
+  readonly kind: "selection";
+  readonly itemIds: ReadonlyArray<string>;
 }
 
 export interface SpecCreateCommand extends CommandBase {
@@ -3232,7 +3712,7 @@ export interface VideoOutput {
 
 export interface VideoParameters extends Contract {
   readonly generateAudio: boolean;
-  readonly videoMode: "first_frame" | "reference" | "continuation";
+  readonly videoMode: "first_frame" | "reference" | "continuation" | "control";
   readonly durationSeconds: number | null;
   readonly aspectRatio: string | null;
   readonly resolution: string;
@@ -3277,6 +3757,14 @@ export interface VoiceSelection extends Contract {
   readonly refText: string | null;
 }
 
+export interface WorkflowClip extends Contract {
+  readonly itemId: string;
+  readonly inFrame: number;
+  readonly outFrame: number;
+  readonly reverse: boolean;
+  readonly frameLimit: number | null;
+}
+
 export type CanvasItem = TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | GroupCanvasItem;
 
 export type GenerationSpec = TextGenerationSpec | ImageGenerationSpec | VideoGenerationSpec | AudioGenerationSpec;
@@ -3285,7 +3773,7 @@ export type Reference = PinnedReference | FollowingReference;
 
 export type EditorDocument = TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument;
 
-export type Command = ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | CanvasPublishMediaCommand | TimelinePublishRenderCommand | NodeVersionApplyCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
+export type Command = ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | GroupSavePlanCommand | GroupPublishRunCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasLayoutRunsCommand | CanvasLayoutPipelinesCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | CanvasPublishMediaCommand | TimelinePublishRenderCommand | PipelineStartCommand | PipelinePauseCommand | PipelineResumeCommand | PipelineCancelCommand | PipelineRetryCommand | PipelineAdoptCommand | NodeVersionApplyCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
 
 export type ExecutionParameters = TextExecution | ImageExecution | VideoExecution | AudioExecution;
 
@@ -3297,4 +3785,4 @@ export type RoleAction = "configure_generation" | "save_manual_text" | "upload_m
 
 export type ModelKind = "agent" | "image" | "video" | "audio" | "vision";
 
-export type VideoMode = "first_frame" | "reference" | "continuation";
+export type VideoMode = "first_frame" | "reference" | "continuation" | "control";

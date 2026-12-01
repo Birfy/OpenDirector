@@ -7,6 +7,7 @@ import {
   type SetStateAction,
 } from "react";
 import type { ModelSelections } from "../../backend/chat.ts";
+import type { Asset } from "../../contracts/generated.ts";
 import type { ActiveGeneration } from "../generationActivity.ts";
 import { createHistory, type CanvasHistory } from "../history.ts";
 import type { ResultSource } from "../linkedResults.ts";
@@ -15,11 +16,13 @@ import type { SubjectMediaSlot } from "../subjectMedia.ts";
 import type { CanvasToolId, ToolParameters } from "../toolCatalog.ts";
 import type { SubjectImportTab } from "../library/SubjectImportDialog.tsx";
 import type { PortSide } from "../connectionPorts.ts";
+import type { SettingsModelKind } from "../ModelServiceForm.tsx";
 
 export type WorkspacePanel = "assets" | "search" | "history" | null;
 
 export type WorkspaceMenu = {
   mode?: "create" | "context";
+  trigger?: HTMLButtonElement;
   x: number;
   y: number;
   world: Point;
@@ -109,7 +112,7 @@ export type WorkspaceState = {
   showEdges: boolean;
   menu: WorkspaceMenu | null;
   saveStatus: WorkspaceSaveStatus;
-  preview: CanvasNode | null;
+  preview: CanvasNode | Asset | null;
   editing: CanvasNode | null;
   editorMode: WorkspaceEditorMode;
   actionSession: WorkspaceActionSession | null;
@@ -120,6 +123,7 @@ export type WorkspaceState = {
   settingsOpen: boolean;
   businessHistory: { undo: boolean; redo: boolean };
   settingsCategory: "general" | "models";
+  settingsModelKind: SettingsModelKind | null;
   welcomeOpen: boolean;
   activeGenerations: ActiveGeneration[];
   arrivingNodes: ReadonlySet<string>;
@@ -189,6 +193,7 @@ const workspaceKeys = [
   "settingsOpen",
   "businessHistory",
   "settingsCategory",
+  "settingsModelKind",
   "welcomeOpen",
   "activeGenerations",
   "arrivingNodes",
@@ -249,10 +254,11 @@ export function createWorkspaceState(): WorkspaceState {
     settingsOpen: false,
     businessHistory: { undo: false, redo: false },
     settingsCategory: "general",
+    settingsModelKind: null,
     welcomeOpen: false,
     activeGenerations: [],
     arrivingNodes: new Set(),
-    assistantOpen: false,
+    assistantOpen: true,
     assistantSelectionRequest: 0,
     presentationFocus: 0,
     zoom: 1,

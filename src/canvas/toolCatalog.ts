@@ -34,6 +34,7 @@ export type CanvasToolId =
   | "video-matting"
   | "video-crop"
   | "video-translation"
+  | "video-mask-composite"
   | "extract-audio"
   | "audio-separation"
   | "video-trim"
@@ -51,7 +52,17 @@ export interface ToolField {
   min?: number;
   max?: number;
   step?: number;
-  options?: readonly { value: string | number; label: string }[];
+  options?: readonly {
+    value: string | number;
+    label: string;
+    /** Preset instructions, applied as a prompt skill; never a second copy. */
+    prompts?: readonly string[];
+    textPrompts?: readonly string[];
+    textPrompt?: string;
+    faceEmphasisPrompt?: string;
+    faceEmphasisTextPrompt?: string;
+    size?: readonly [number, number];
+  }[];
   capabilityOptions?: boolean;
   hint?: string;
 }
@@ -438,6 +449,26 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
     { category: "video", sources: ["video"], parameterCoverage: "entry-only" },
   ),
   tool(
+    "video-mask-composite",
+    "遮罩合成",
+    "保留内容视频在遮罩视频白色区域内的画面，其余变黑；可拉伸遮罩内的明暗范围。本地处理，不调用模型。",
+    [
+      {
+        key: "stretch",
+        label: "拉伸明暗范围",
+        type: "boolean",
+        default: true,
+      },
+    ],
+    {
+      category: "video",
+      sources: ["video"],
+      minSources: 2,
+      maxSources: 2,
+      parameterCoverage: "entry-only",
+    },
+  ),
+  tool(
     "video-subtitle-erasure",
     "字幕擦除",
     "擦除视频中的字幕，需要连接视频处理服务。",
@@ -447,7 +478,7 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
   tool(
     "video-matting",
     "视频抠像",
-    "选择黑色、绿色或透明背景；输出格式由服务提供。",
+    "选择黑色、绿色或透明背景，或输出黑底白色的对象遮罩；输出格式由服务提供。",
     [
       {
         key: "background",
@@ -458,18 +489,17 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
           { value: "black", label: "黑色" },
           { value: "green", label: "绿色" },
           { value: "transparent", label: "透明" },
+          { value: "mask", label: "遮罩" },
         ],
       },
     ],
     { category: "video", sources: ["video"], parameterCoverage: "entry-only" },
   ),
-  tool(
-    "video-translation",
-    "视频翻译",
-    "需要连接提供此功能的服务。",
-    [],
-    { category: "video", sources: ["video"], parameterCoverage: "entry-only" },
-  ),
+  tool("video-translation", "视频翻译", "需要连接提供此功能的服务。", [], {
+    category: "video",
+    sources: ["video"],
+    parameterCoverage: "entry-only",
+  }),
   tool(
     "video-upscale",
     "视频超清",
@@ -506,18 +536,12 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
       },
     ),
   ),
-  tool(
-    "extract-audio",
-    "提取音频",
-    "将视频音轨另存为音频素材。",
-    [],
-    {
-      category: "audio",
-      sources: ["video"],
-      execution: "local-editor",
-      parameterCoverage: "entry-only",
-    },
-  ),
+  tool("extract-audio", "提取音频", "将视频音轨另存为音频素材。", [], {
+    category: "audio",
+    sources: ["video"],
+    execution: "local-editor",
+    parameterCoverage: "entry-only",
+  }),
   tool(
     "audio-separation",
     "音频分离",
@@ -571,9 +595,7 @@ export function toolFields(
   const display = (field: ToolField): ToolField => ({
     ...field,
     label: translateToolText(locale, field.label),
-    ...(field.hint
-      ? { hint: translateToolText(locale, field.hint) }
-      : {}),
+    ...(field.hint ? { hint: translateToolText(locale, field.hint) } : {}),
     ...(field.options
       ? {
           options: field.options.map((option) => ({
@@ -737,7 +759,9 @@ export function validateToolTask(
           tNow("errors.tool.fieldNumber", {
             label: field.label,
             type:
-              field.step === 1 ? tNow("errors.tool.integer") : tNow("errors.tool.number"),
+              field.step === 1
+                ? tNow("errors.tool.integer")
+                : tNow("errors.tool.number"),
           }),
         );
     } else if (field.type === "boolean") {
