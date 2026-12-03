@@ -17,7 +17,6 @@ import inspect
 import json
 import os
 from pathlib import Path
-import re
 import socket
 import shlex
 import subprocess
@@ -38,6 +37,7 @@ from opendirector.domain.creation.assets import (
     ASSET_DOWNLOAD_ENGLISH, ASSET_REVISION_HEADER, AssetDownloadFile, AssetDownloadReceipt,
 )
 from opendirector.domain.creation.commands import COMMAND_MODELS, command_fingerprint, parse_command
+from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_message, kebab
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.timeline_errors import timeline_error, timeline_error_message
 from opendirector.domain.url_import import url_import_error, url_import_message
@@ -73,10 +73,6 @@ GROUP_HELP = {
     "creation": "Apply multiple project operations atomically.",
 }
 groups: dict[str, typer.Typer] = {}
-
-
-def kebab(name: str) -> str:
-    return re.sub(r"(?<!^)(?=[A-Z])", "-", name).replace("_", "-").lower()
 
 
 def group(name: str) -> typer.Typer:
@@ -1368,6 +1364,10 @@ def capabilities(compact: Annotated[bool, typer.Option("--compact", help="Only n
                                      for field in branch.get("required", ())})}
         if branches:
             entry["branches"] = [branch.get("description", branch.get("title", "variant")) for branch in branches]
+        versions = [version["objectType"] for version in
+                    command_help(model.model_json_schema(), "", UUID(int=0))["example"].get("expectedVersions", [])]
+        if versions:
+            entry["expectedVersions"] = versions
         if not compact:
             entry["fields"] = list(schema.get("properties", {}))
         commands.append(entry)
@@ -1480,6 +1480,11 @@ def register_command(kind, model):
         for value in expected_version or []:
             object_type, identity, revision = value.split(":")
             versions.append({"objectType": object_type, "id": str(UUID(identity)), "revision": int(revision)})
+        if kind == "generation.submit" and arguments.get("specId") and arguments.get("expectedSpecRevision") is not None:
+            spec = {"objectType": "generation_spec", "id": str(UUID(str(arguments["specId"]))),
+                    "revision": int(arguments["expectedSpecRevision"])}
+            if not any(version["objectType"] == spec["objectType"] and str(version["id"]) == spec["id"] for version in versions):
+                versions.append(spec)
         operation = ctx.obj.operation_id or uuid4()
         if kind == "canvas.createGeneration" and turn_reference:
             spec = arguments.get("spec")
@@ -1527,8 +1532,12 @@ def main():
                 typer.echo(error.ctx.get_help(), err=True)
         raise SystemExit(error.exit_code)
     except ValidationError as error:
-        emit({"error": [{"field": ".".join(str(part) for part in item["loc"]), "reason": item["msg"]}
-                       for item in error.errors(include_input=False, include_url=False, include_context=False)]})
+        language = os.environ.get('OPENDIRECTOR_LANGUAGE', 'en-US')
+        emit({"error": [{"field": ".".join(str(part) for part in item["loc"]),
+                         "reason": contract_message(item["type"], language, item["msg"],
+                                                    item.get("ctx", {}).get("fields")) or item["msg"],
+                         **({"code": item["type"]} if item["type"] in CONTRACT_MESSAGES else {})}
+                        for item in error.errors(include_input=False, include_url=False)]})
         raise SystemExit(1)
     except (ProjectError, OSError, ValueError, httpx.HTTPError) as error:
         value = {"error": str(error)}
@@ -1538,7 +1547,8 @@ def main():
             translated = timeline_error_message(error.code, language)
             if not language.lower().startswith('zh'):
                 translated = translated or ASSET_DOWNLOAD_ENGLISH.get(error.code)
-            value['error'] = translated or url_import_message(error.code, language, str(error)) or str(error)
+            value['error'] = (translated or url_import_message(error.code, language, str(error))
+                              or contract_message(error.code, language, str(error)) or str(error))
         emit(value)
         raise SystemExit(1)
 
