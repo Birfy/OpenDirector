@@ -10,12 +10,23 @@ from fastapi import Request
 
 
 from opendirector.domain.timeline_errors import timeline_error_message
+from opendirector.domain.url_import import url_import_message
 
 from opendirector.domain.creation.commands import CommandReceipt
 from opendirector.domain.capabilities import Capability
 from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
 
+from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
+
 ENGLISH_BY_CODE = {
+    **ASSET_DOWNLOAD_ENGLISH,
+    'keyframe_unsupported': 'This model or mode does not support keyframes. Clear the keyframe times or choose another model.',
+    'keyframe_mode': 'Keyframes work in Universal reference mode only, not with first/last frames, continuation or structure control.',
+    'keyframe_kind': 'A keyframe must be an image.',
+    'keyframe_count': 'There are more keyframes than this model accepts.',
+    'keyframe_needs_reference': 'Keyframes also need at least one ordinary reference image or video.',
+    'keyframe_time': 'Each keyframe needs its own time, earlier than the end of the video and at least 1/24 second from the others.',
+    'keyframe_image': 'A keyframe must be a PNG, JPEG or WebP image within the size limit.',
     'higgsfield_model': 'Choose MAGI-2 with the official Higgsfield Open API address.',
     'higgsfield_key': 'Enter your Higgsfield Open KEY_ID:KEY_SECRET.',
     'higgsfield_output': 'MAGI-2 supports 1080p and whole-second durations from 4 to 30 seconds.',
@@ -121,6 +132,11 @@ ENGLISH_BY_CODE = {
     "bigmodel_image_prompt": "Enter a GLM-Image prompt.",
     "bigmodel_image_size": "GLM-Image requires a preset size, or dimensions of 1024–2048 in multiples of 32.",
     "moss_layout_reference": "MOSS layout JSON does not accept additional text references. Put the requirements in the JSON or remove the text references.",
+    "antigravity_login": "Antigravity CLI is not signed in or its sign-in expired. Run agy in a terminal to sign in, then try again.",
+    "antigravity_models": "Could not read the Antigravity model list. Check the local agy installation.",
+    "antigravity_failed": "Antigravity did not finish this turn. Check its sign-in, the selected model, or the native trace.",
+    "antigravity_denied": "Antigravity requested a tool outside OpenDirector's allowed scope. It was denied and this turn has no reply.",
+    "antigravity_empty": "Antigravity returned no reply for this turn. Check the native trace.",
     "agent_dependency_unavailable": "Bundled Agent is unavailable. Reinstall with pip install --force-reinstall opendirector; for a source checkout, use pip install -e .",
     "model_read_timeout": "The model did not respond in time, so this turn has ended. Try again later, or check that the model service is available.",
     "invalid_input": "The request is invalid. Check the required fields and their formats.",
@@ -184,7 +200,7 @@ def localized_error_for_language(
     code: str = "operation_rejected",
     required_capability: Capability | None = None,
 ) -> str:
-    specific = timeline_error_message(code, language)
+    specific = timeline_error_message(code, language) or url_import_message(code, language, chinese)
     if specific is not None:
         return specific
     if not wants_english_language(language):
@@ -199,6 +215,21 @@ def localized_error_for_language(
         translated = english_capability_message(chinese)
         if translated:
             return translated
+    if code == 'invalid_input' and chinese == '聊天引用超过数量上限，请移除部分引用。':
+        return 'The chat reference limit was exceeded. Remove some references and retry.'
+    if code == 'invalid_input' and chinese == '视频裁切需要视频来源节点。':
+        return 'Select a video canvas node as the source for this trim.'
+    if code == 'invalid_input' and chinese == '裁切结束时间超出来源视频时长。':
+        return 'The trim ends after the source video. Choose an end time within the source duration.'
+    if status == 409 and chinese == '此视频裁切正在进行，请等待结果。':
+        return 'This trim is already running. Wait for its result.'
+    if code == 'reference_invalid':
+        chat = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 的来源或素材版本已失效，请重新选择此引用。', chinese)
+        if chat:
+            return f'Chat reference {chat[1]} has a stale source or asset version. Select it again and retry.'
+        unknown = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 不属于当前对话。', chinese)
+        if unknown:
+            return f'Chat reference {unknown[1]} does not belong to the current conversation.'
     # A generic operation code must not hide a more specific HTTP status.
     generic = code in {"operation_rejected", "invalid_input"}
     if generic and status in {413, 502, 504}:

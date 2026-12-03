@@ -26,7 +26,9 @@ Select **Edit in this window** to request edit access. In the editing window, se
 
 On the welcome screen, select **Get started**. Set up a language model for the built-in assistant or choose an existing harness. Then check one or more tasks. Each checked task shows its saved models or opens its setup form if you have none. **Start creating** places a node for each checked task on the same canvas. **Import media** opens the file picker. **Open an example canvas** opens an editable example project directly, with download progress in step two. Cancelling keeps your task selections. You can add more models in Settings anytime.
 
-For external agent harnesses (Codex, OpenCode, Claude Code, DeepSeek Harness, JiuwenSwarm and Pi), OpenDirector checks the backend's `PATH` first, then common CLI installation directories. These include user bins, npm/nvm, Bun, Volta, Windows Scoop and Python Scripts, and macOS Homebrew and user Python bins. It also checks Codex desktop installs, OpenCode's `.opencode/bin`, Claude's `.claude/local`, Pi's `~/.pi/agent/bin`, and configured npm, pipx and uv bin directories. It checks known directories without scanning the whole disk. Finding a CLI does not establish authentication or configuration readiness. For other locations, add the CLI directory to the backend's `PATH` and restart the backend. The Default agent continues to use the bundled OpenCode.
+For external agent harnesses (Codex, OpenCode, Claude Code, DeepSeek Harness, JiuwenSwarm, Pi and Antigravity), OpenDirector checks the backend's `PATH` first, then common CLI installation directories. These include user bins, npm/nvm, Bun, Volta, Windows Scoop and Python Scripts, and macOS Homebrew and user Python bins. It also checks Codex desktop installs, OpenCode's `.opencode/bin`, Claude's `.claude/local`, Pi's `~/.pi/agent/bin`, Antigravity's `~/.gemini/bin`, and configured npm, pipx and uv bin directories. It checks known directories without scanning the whole disk. Finding a CLI does not establish authentication or configuration readiness. For other locations, add the CLI directory to the backend's `PATH` and restart the backend. The Default agent continues to use the bundled OpenCode.
+
+Antigravity has been verified on macOS only. On Linux and Windows, whether `agy` applies OpenDirector's sandbox policy is unverified. Antigravity keeps its conversations in the global `agy` history under `~/.gemini/antigravity-cli/`.
 
 Open **Settings → Model connections**. Add models for chat, image, video, or audio generation as needed.
 
@@ -60,6 +62,15 @@ application sends `max_tokens: 8192`, so a smaller `--max-model-len` (for
 example vLLM's 4096 default) rejects every request with HTTP 400.
 
 For vLLM-Omni video connections, enter fractional seconds directly, for example `6.583333`. The CLI accepts `opendirector video create --duration 6.583333` together with the other required options. Read `opendirector video create --help` and `opendirector model list` first; `inputRules.fractionalDuration` identifies support, and each output's duration list defines the allowed range. H3 can align output to its supported frame count, so inspect the actual result duration before assembling segments.
+
+Self-hosted H3 models add four ways to condition a video. Continue and keyframes work on native MiniMax-H3 and on models using the FastH3-Omni request shape; the other two are as noted:
+
+- **Continue**: generate a video with the model, choose **Extend** on it, and the next clip continues from where it ended, picture and sound. This only continues clips this same service generated and still holds; for an uploaded video, **Extend** opens in Universal reference mode with the video as a reference, on models that accept reference videos (the FastH3-Omni request shape does; native MiniMax-H3 does not).
+- **Keyframes**: in Universal reference mode, each connected image shows a time box above the prompt. Give an image a time and the video shows that picture at that moment; leave it empty and the image stays an ordinary reference. Up to eight keyframes, each earlier than the end of the video and at least 1/24 second from the others (a keyframe is pinned to one frame), and at least one image or video must stay unpinned. Copying the node together with its pictures keeps the times. The CLI takes `opendirector video create --keyframe ITEM_UUID@SECONDS`.
+- **Redraw part of a video**: **Partial reshoot**, **Video edit** and **Subtitle erasure** redraw a time span or a boxed region and keep the rest of the clip. On a model that uses the FastH3-Omni request format, a boxed redraw is generated twice to bring the change to the start of the clip, which takes about twice as long. The change can still arrive up to a couple of seconds into the clip; run the edit again if it does.
+- **Structure control**: connect a depth video and choose structure control, as before. This needs a service started with the ControlNet weights and is available on the FastH3-Omni request shape.
+
+Structure control, continuation and keyframes cannot be combined in one generation.
 
 To use few-step H3 adapters such as Pika Flex Turbo, which need a LoRA and their own step count on every request, or to offer several such variants from one vLLM-Omni server, see the [video gateway](video-gateway.md) that starts with OpenDirector.
 
@@ -207,6 +218,15 @@ Select a node, then choose an action from its toolbar.
 - **AI tools**: Extend images, erase content, remove backgrounds, edit images with AI, upscale, and more. Availability depends on the connected models.
 
 For a local edit, mark an area or create a selection first, then enter your instructions and confirm the action. If a required model capability is missing, follow the tool's instructions to configure it. Hover over a disabled control for an explanation.
+
+### Import a video from a link
+
+Right-click the canvas, choose **New node → Import video from link**, and paste the page of a single video. OpenDirector downloads it on the computer that runs the app, registers it as a video asset and adds it as a video node, ready for references, trimming or other video tools.
+
+- One video page on a supported site, up to 15 minutes and 512 MB. Playlists, live streams and videos offered only as segmented streams (HLS/DASH) are not supported. Every connection the download makes, including redirects and media servers, must go to a public internet address; this computer and the local network are refused. Link import connects directly, without the system proxy.
+- Cancel stops the download and registers nothing. If the video was already registered when you cancelled, Cancel only stops it from being placed: the asset stays in the asset library and is not removed.
+- Which sites work depends on the yt-dlp downloader. Some sites block downloads from servers or data centres, and some (such as YouTube) may need extra yt-dlp components. If the import fails, download the file yourself and use **Upload**.
+- Import only videos you have the right to use. The asset is named after the page title; the link itself is not stored in the project.
 
 ## Arrange and export videos
 

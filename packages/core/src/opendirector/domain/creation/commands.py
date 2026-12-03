@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import ConfigDict, Field, TypeAdapter, create_model, model_validator
 
 from .assets import AssetRef, MediaMetadata
-from .base import CanvasColor, Contract, Digest, GenerationKind, MediaKind, ObjectVersion, Point, Positive, Revision, digest, unique
+from .base import CanvasColor, Contract, Digest, GenerationKind, MediaKind, NonNegative, ObjectVersion, Point, Positive, Revision, digest, unique
 from .segment_run import SegmentRunPlan
 from .canvas import GroupAssembly, CanvasItem
 from .editors import EditorDocument
@@ -42,6 +42,16 @@ class ArtifactPublish(Contract):
     name: str = Field(min_length=1, max_length=255, description='User-visible name.')
     expectedKind: MediaKind | None = Field(default=None, description='Required media kind, when specified.')
     sources: tuple[AssetRef, ...] = Field(default=(), max_length=100, description='Ordered source asset versions.')
+    sourceItemId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Canvas node holding the source asset, when the derivation should appear on the canvas.')
+    sourceAssetId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Asset read from the source canvas node when preparing the artifact.')
+
+    @model_validator(mode='after')
+    def canvas_source(self):
+        if (self.sourceItemId is None) != (self.sourceAssetId is None):
+            raise ValueError('Artifact canvas provenance requires both sourceItemId and sourceAssetId.')
+        return self
 
 
 class AssetWriteText(Contract):
@@ -182,6 +192,25 @@ class CanvasMaterialize(Contract):
     itemId: UUID = Field(description='Canvas item ID.')
     asset: AssetRef = Field(description='Immutable asset version.')
     discardGenerationDraft: bool = Field(default=False, description='Whether material replacement discards the generation draft.')
+
+
+class VideoTrim(Contract):
+    sourceItemId: UUID = Field(description='Stable canvas video node ID from the plan or project snapshot.')
+    source: AssetRef = Field(description='Exact video asset version observed on the source node when planning the trim.',
+        examples=[{'assetId': '00000000-0000-0000-0000-000000000000', 'revision': 1,
+                   'fingerprint': 'sha256:' + '0' * 64, 'kind': 'video'}])
+    startSeconds: NonNegative = Field(description='Start of the retained range in the source video, in seconds.')
+    endSeconds: Positive = Field(description='End of the retained range in the source video, in seconds.')
+    name: str = Field(min_length=1, max_length=255, pattern=r'\S', description='User-visible name of the new video asset and node.')
+
+    @model_validator(mode='after')
+    def source_range(self):
+        if self.source.kind != 'video':
+            raise ValueError('Video trim requires a video source')
+        if self.startSeconds >= self.endSeconds:
+            raise ValueError('endSeconds must be greater than startSeconds')
+        return self
+
 
 
 class CanvasApplyEdit(Contract):
@@ -434,6 +463,7 @@ _COMMANDS = (
     ('CanvasHideCommand', 'canvas.hide', CanvasHide, 'Remove a canvas item; preserves project contents. Remove all visible items to clear the canvas.'),
     ('CanvasMaterializeCommand', 'canvas.materialize', CanvasMaterialize, 'Bind an asset to an empty or material canvas item.'),
     ('CanvasApplyEditCommand', 'canvas.applyEdit', CanvasApplyEdit, 'Apply an editor result to a canvas item.'),
+    ('VideoTrimCommand', 'video.trim', VideoTrim, 'Trim a source canvas video using its exact asset version, then publish a new video node and its edit snapshot.'),
     ('CanvasPublishMediaCommand', 'canvas.publishMedia', CanvasPublishMedia, 'Publish edited media outputs with their editor snapshot.'),
     ('TimelinePublishRenderCommand', 'timeline.publishRender', TimelinePublishRender, 'Publish a rendered timeline result.'),
     ('PipelineStartCommand', 'pipeline.start', PipelineStart, 'Compile and start a durable concurrent Pipeline execution in the background.'),
@@ -506,6 +536,7 @@ def command_fingerprint(command: Command) -> str:
 from opendirector.domain.timeline_errors import TimelineIssueCode
 
 IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'image_quality_unsupported',
+                    'keyframe_unsupported', 'keyframe_mode', 'keyframe_kind', 'keyframe_count', 'keyframe_needs_reference', 'keyframe_time', 'keyframe_image',
                     'bigmodel_video_model', 'bigmodel_video_output', 'bigmodel_video_image',
                     'bigmodel_video_frames', 'bigmodel_video_prompt', 'bigmodel_video_cancel',
                     'kling_model', 'kling_mode', 'kling_image', 'kling_frames', 'kling_prompt', 'kling_aspect', 'kling_output', 'kling_cancel',
