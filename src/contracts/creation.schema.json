@@ -4466,6 +4466,7 @@
               "timeline_bundled_font_unavailable",
               "invalid_input",
               "revision_conflict",
+              "version_required",
               "role_restricted",
               "canvas_run_layout_group",
               "canvas_run_layout_conflict",
@@ -4563,7 +4564,7 @@
           },
           "message": {
             "description": "Human-readable issue description.",
-            "maxLength": 500,
+            "maxLength": 2000,
             "minLength": 1,
             "title": "Message",
             "type": "string"
@@ -23169,6 +23170,7 @@
               "timeline_bundled_font_unavailable",
               "invalid_input",
               "revision_conflict",
+              "version_required",
               "role_restricted",
               "canvas_run_layout_group",
               "canvas_run_layout_conflict",
@@ -23266,7 +23268,7 @@
           },
           "message": {
             "description": "Human-readable issue description.",
-            "maxLength": 500,
+            "maxLength": 2000,
             "minLength": 1,
             "title": "Message",
             "type": "string"
