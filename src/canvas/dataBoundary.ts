@@ -49,6 +49,7 @@ const SETTINGS_KEYS = [
   "firstFrameReferenceId",
   "lastFrameReferenceId",
   "frameSlotsInitialized",
+  "pinnedFrames",
   "audioCreationType",
   "audioMode",
   "voiceName",
@@ -57,6 +58,7 @@ const SETTINGS_KEYS = [
   "scoreMode",
   "durationFromReference",
   "imagePreset",
+  "faceEmphasis",
   "imageQuality",
   "modelConfigId",
 ] as const;
@@ -122,6 +124,15 @@ export function isGenerationSettings(
       nonempty(value.lastFrameReferenceId)) &&
     (value.frameSlotsInitialized === undefined ||
       typeof value.frameSlotsInitialized === "boolean") &&
+    (value.pinnedFrames === undefined ||
+      (Array.isArray(value.pinnedFrames) &&
+        value.pinnedFrames.every(
+          (frame) =>
+            record(frame) &&
+            nonempty(frame.nodeId) &&
+            finite(frame.seconds) &&
+            Number(frame.seconds) >= 0,
+        ))) &&
     (value.audioCreationType === undefined ||
       value.audioCreationType === "audio" ||
       value.audioCreationType === "music") &&
@@ -148,8 +159,10 @@ export function isGenerationSettings(
     (value.durationFromReference === undefined ||
       typeof value.durationFromReference === "boolean") &&
     (value.imagePreset === undefined ||
-      value.imagePreset === "none" ||
-      value.imagePreset === "product-views") &&
+      (typeof value.imagePreset === "string" &&
+        /^[a-z0-9-]{1,40}$/.test(value.imagePreset))) &&
+    (value.faceEmphasis === undefined ||
+      typeof value.faceEmphasis === "boolean") &&
     (value.imageQuality === undefined ||
       value.imageQuality === "auto" ||
       value.imageQuality === "low" ||
@@ -635,7 +648,14 @@ export function parseNodeData(
           record(part) &&
           (part.type === "text"
             ? typeof part.text === "string"
-            : part.type === "reference" &&
+            : part.type === "skill"
+              ? nonempty(part.name) &&
+                part.name.length <= 255 &&
+                (part.preset === undefined ||
+                  (nonempty(part.preset) && part.preset.length <= 40)) &&
+                (part.faceEmphasis === undefined ||
+                  typeof part.faceEmphasis === "boolean")
+              : part.type === "reference" &&
               nonempty(part.assetId) &&
               nonempty(part.name) &&
               part.name.length <= 255 &&

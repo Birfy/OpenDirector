@@ -1,5 +1,6 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 import faulthandler
 import json
 import os
@@ -8,7 +9,7 @@ import socket
 import subprocess
 import sys
 import threading
-import time
+from time import monotonic
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -265,6 +266,27 @@ def test_native_commands_keep_auth_and_restrict_tools(tmp_path, monkeypatch):
                 assert 'title' not in config['agent']
 
 
+def test_codex_windows_launch_uses_standalone_sandbox_and_keeps_project_bridge(tmp_path, monkeypatch):
+    monkeypatch.setattr(native.sys, 'platform', 'win32')
+    monkeypatch.setattr(native, 'executable', lambda _: sys.executable)
+    monkeypatch.setattr(native, 'codex_isolation_flags', lambda _: ())
+    monkeypatch.setenv('CODEX_WINDOWS_REGISTERED_CORE', '1')
+    monkeypatch.setenv('CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY', 'DesktopRegistration')
+    monkeypatch.setenv('HTTPS_PROXY', 'http://127.0.0.1:1080')
+    bridge = {'OPENDIRECTOR_AGENT_HOST': '127.0.0.1', 'OPENDIRECTOR_AGENT_PORT': '8001'}
+
+    args, env = native.command('codex', tmp_path, '', 'token', None, '', [], bridge_env=bridge)
+
+    assert 'CODEX_WINDOWS_REGISTERED_CORE' not in env
+    assert 'CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY' not in env
+    assert os.environ['CODEX_WINDOWS_REGISTERED_CORE'] == '1'
+    assert env['HTTPS_PROXY'] == 'http://127.0.0.1:1080'
+    assert all(env[key] == value for key, value in bridge.items())
+    assert Path(env['PATH'].split(os.pathsep)[0]) == tmp_path / '.opendirector-bin'
+    assert args[args.index('--sandbox') + 1] == 'workspace-write'
+    assert 'windows.sandbox="elevated"' in args
+
+
 def test_codex_only_passes_supported_isolation_flags(tmp_path, monkeypatch):
     binary = str(tmp_path / 'codex')
     monkeypatch.setattr(native, 'executable', lambda _: binary)
@@ -356,24 +378,53 @@ def real_opencode_worker(tmp_path, monkeypatch, request):
     spawn = asyncio.create_subprocess_exec
     async def tracked_spawn(*args, **kwargs):
         process = await spawn(*args, **kwargs)
-        processes.append((process, kwargs.get('start_new_session', False)))
+        processes.append((process, kwargs.get('start_new_session', False), asyncio.get_running_loop()))
+        stage = 'run' if 'run' in args else 'skill_catalog' if 'skill' in args else 'other'
+        print(f'OpenCode trace {monotonic():.3f} process.spawn pid={process.pid} stage={stage}', flush=True)
         if os.environ.get('OPENDIRECTOR_TEST_CLI_STALL') and 'run' in args:
             Path(os.environ['OPENDIRECTOR_TEST_CLI_STALL']).write_text(str(process.pid))
             await asyncio.Event().wait()
         return process
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', tracked_spawn)
     def timed_out():
+        print(f'OpenCode trace {monotonic():.3f} watchdog.fired', flush=True)
         print('Real OpenCode integration timed out; thread stacks:', file=sys.stderr, flush=True)
         faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
-        for process, group in reversed(processes):
+        pending = []
+        for process, group, loop in reversed(processes.copy()):
+            print(f'OpenCode subprocess {process.pid}: returncode={process.returncode}', file=sys.stderr, flush=True)
+            if sys.platform == 'linux' and process.returncode is None:
+                for task in Path(f'/proc/{process.pid}/task').glob('*/children'):
+                    with suppress(OSError):
+                        for child in task.read_text().split():
+                            with suppress(OSError):
+                                state = Path(f'/proc/{child}/stat').read_text().rsplit(') ', 1)[1].split()[0]
+                                print(f'OpenCode child {child}: state={state}', file=sys.stderr, flush=True)
             if process.returncode is None:
+                pending.append((process, loop))
                 try:
                     if group:
                         _signal_tree(process, force=True)
                     else:
                         process.kill()
+                except ProcessLookupError:
+                    pass
                 except OSError as error:
                     print(f'Could not stop CLI process {process.pid}: {error}', file=sys.stderr, flush=True)
+        for process, loop in pending:
+            if not loop.is_running():
+                continue
+            waiter = asyncio.run_coroutine_threadsafe(process.wait(), loop)
+            try:
+                returncode = waiter.result(timeout=2)
+            except TimeoutError:
+                waiter.cancel()
+                print(f'OpenCode subprocess {process.pid}: wait timed out', file=sys.stderr, flush=True)
+                continue
+            if sys.platform == 'linux' and Path(f'/proc/{process.pid}').exists():
+                print(f'OpenCode subprocess {process.pid}: still present in /proc after wait', file=sys.stderr, flush=True)
+                continue
+            print(f'Reaped OpenCode subprocess {process.pid}: returncode={returncode}', file=sys.stderr, flush=True)
         os._exit(1)
     watchdog = threading.Timer(10 if os.environ.get('OPENDIRECTOR_TEST_CLI_STALL') else timeout, timed_out)
     watchdog.daemon = True
@@ -736,15 +787,9 @@ def test_real_opencode_watchdog_cleans_up_stalled_cli(tmp_path):
     assert 'stage: fresh turn' in result.stdout
     assert 'Real OpenCode integration timed out; thread stacks:' in result.stdout
     pid = int(marker.read_text())
+    assert f'Reaped OpenCode subprocess {pid}:' in result.stdout, result.stdout
     if sys.platform == 'linux':
-        # A killed process can briefly remain as a zombie until it is reaped.
-        for _ in range(100):
-            stat = Path(f'/proc/{pid}/stat')
-            if not stat.exists() or stat.read_text().split(') ')[1].startswith('Z'):
-                break
-            time.sleep(.05)
-        else:
-            pytest.fail(f'OpenCode process {pid} survived the watchdog')
+        assert not Path(f'/proc/{pid}').exists(), f'OpenCode process {pid} remains in /proc'
 
 
 
@@ -788,14 +833,14 @@ def test_rejects_removed_runtime_and_invalid_selection_before_acceptance(tmp_pat
     config = ModelConfigs(tmp_path).save('agent','http://127.0.0.1:1/v1','test','',auth_mode='none')
     with TestClient(create_app(local), headers={'X-OpenDirector-Request':'1','X-OpenDirector-Session':str(uuid4())}) as client:
         path = project(client)
-        turn = {'id':str(uuid4()), 'modelId':config['id'], 'text':'hello', 'runtime':'pi'}
+        turn = {'id':str(uuid4()), 'modelId':config['id'], 'text':'hello', 'runtime':'cursor'}
         assert client.post(path + '/assistant/turns', json=turn).status_code == 422
         turn.update(runtime='default', skills=['missing'])
         assert client.post(path + '/assistant/turns', json=turn).status_code == 409
         turn.update(skills=[], assets=[str(uuid4())])
         assert client.post(path + '/assistant/turns', json=turn).status_code == 409
         assert client.get(path + '/assistant').json()['messages'] == []
-        assert 'pi' not in [item['id'] for item in client.get(path + '/assistant/runtimes').json()]
+        assert 'cursor' not in [item['id'] for item in client.get(path + '/assistant/runtimes').json()]
 
 
 def test_bundled_model_declares_configured_inputs_without_changing_cli_provider(tmp_path, monkeypatch):
