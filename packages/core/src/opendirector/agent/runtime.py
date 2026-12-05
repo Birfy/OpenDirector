@@ -1,6 +1,7 @@
 """Runtime catalog and shared per-turn execution boundary."""
 import asyncio
 import json
+import os
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from dataclasses import asdict, dataclass, replace
@@ -90,6 +91,16 @@ def clear_authentication_failure(engine: str) -> None:
     _authentication_failures.discard(engine)
 
 
+def claude_gateway_credentials_configured() -> bool:
+    """True when Claude Code can authenticate without a claude.ai login.
+
+    Official gateway setup uses ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY.
+    A base URL alone does not replace a credential. This checks process
+    environment only and does not call the gateway.
+    """
+    return any(os.environ.get(name, '').strip() for name in ('ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'))
+
+
 async def runtime_readiness(engine: str) -> str:
     """Probe one engine. Installation is decided once, by `installation`."""
     executable = installation(engine)
@@ -129,7 +140,9 @@ async def runtime_readiness(engine: str) -> str:
                 logged_in = json.loads(output)['loggedIn']
             except (ValueError, KeyError, TypeError):
                 return 'unknown'
-            return 'ready' if logged_in is True else 'needs_login'
+            if logged_in is True or claude_gateway_credentials_configured():
+                return 'ready'
+            return 'needs_login'
         return 'ready' if process.returncode == 0 else 'needs_login'
     except TimeoutError:
         return 'unknown'
