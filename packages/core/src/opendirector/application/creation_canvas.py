@@ -19,7 +19,7 @@ from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_o
 from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
-from opendirector.domain.creation.contract_messages import version_required_message
+from opendirector.domain.creation.contract_messages import version_required_message, version_required_output_revision_message
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT
@@ -501,8 +501,11 @@ class CreationCanvas:
         existing = next((i for i in snapshot.canvasItems if i.id == payload.outputId), None)
         if existing is not None:
             if payload.expectedOutputRevision is None:
-                key = ('canvas_item', payload.outputId)
-                raise ContractError('version_required', version_required_message([key]), payload.outputId)
+                raise ContractError(
+                    'version_required',
+                    version_required_output_revision_message(payload.outputId, existing.revision),
+                    payload.outputId,
+                )
             target = self._editable(data, payload.outputId)
             previous = current_asset(snapshot, existing)
             if (existing.kind != 'video' or existing.binding.role != 'material' or previous is None

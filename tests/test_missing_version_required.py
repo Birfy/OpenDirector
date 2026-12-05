@@ -1,4 +1,5 @@
 """Missing versions must be reported as version_required, not revision_conflict (#646)."""
+import re
 from io import BytesIO
 from uuid import uuid4
 
@@ -248,12 +249,58 @@ def test_publish_render_missing_output_revision_is_version_required(project):
     ]
     retry = {**payload, 'asset': asset_ref(second)}
     receipt = receipt_error(send(store, pid, 'timeline.publishRender', session=session, versions=latest, **retry))
-    assert_version_required(receipt, ('canvas_item', target.id))
+    assert receipt.issues[0].code == 'version_required', receipt.issues[0]
     assert store.snapshot(pid) == before
     applied = send(
         store, pid, 'timeline.publishRender', session=session,
         versions=[*latest, ver('canvas_item', target)],
         expectedOutputRevision=target.revision,
+        **retry,
+    )
+    assert applied.status == 'applied', applied
+
+
+def test_publish_render_retry_follows_version_required_hint(project):
+    """Recovery must name expectedOutputRevision; retrying from the hint alone succeeds."""
+    store, pid, session = project
+    _, first, versions, payload = prepared(project)
+    assert send(store, pid, 'timeline.publishRender', session=session, versions=versions, **payload).status == 'applied'
+    second = imported_video(store, pid, session)
+    before = store.snapshot(pid)
+    target = next(item for item in before.canvasItems if item.id == payload['outputId'])
+    latest = [
+        ver('canvas_item', before.canvasItems[0]),
+        ver('editor_document', before.editorDocuments[0]),
+        ver('asset', second),
+    ]
+    retry = {**payload, 'asset': asset_ref(second)}
+    receipt = receipt_error(send(store, pid, 'timeline.publishRender', session=session, versions=latest, **retry))
+    issue = receipt.issues[0]
+    assert issue.code == 'version_required', issue
+    english = localized_error_for_language('en-US', chinese=issue.message, status=409, code='version_required')
+    chinese = localized_error_for_language('zh-CN', chinese=issue.message, status=409, code='version_required')
+    assert english == issue.message
+    assert 'expectedOutputRevision' in english
+    assert f'--expected-output-revision {target.revision}' in english
+    assert f'--expected-version canvas_item:{target.id}:{target.revision}' in english
+    assert 'expectedOutputRevision' in chinese
+    assert f'--expected-output-revision {target.revision}' in chinese
+    assert f'--expected-version canvas_item:{target.id}:{target.revision}' in chinese
+    revision = re.search(r'--expected-output-revision\s+(\d+)', english)
+    version = re.search(r'--expected-version\s+(canvas_item:[0-9a-f-]+:\d+)', english)
+    assert revision and version, english
+    kind, identity, rev = version.group(1).split(':')
+    # The previous generic hint named only expectedVersions; that still fails.
+    still_missing = receipt_error(send(
+        store, pid, 'timeline.publishRender', session=session,
+        versions=[*latest, dict(objectType=kind, id=identity, revision=int(rev))],
+        **retry,
+    ))
+    assert still_missing.issues[0].code == 'version_required'
+    applied = send(
+        store, pid, 'timeline.publishRender', session=session,
+        versions=[*latest, dict(objectType=kind, id=identity, revision=int(rev))],
+        expectedOutputRevision=int(revision.group(1)),
         **retry,
     )
     assert applied.status == 'applied', applied
