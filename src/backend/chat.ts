@@ -101,6 +101,8 @@ export interface ChatMessage {
   text: string;
   content?: ReferenceContent | null;
   status: "complete" | "streaming" | "stopped" | "interrupted";
+  error?: string;
+  errorCode?: string;
   assets?: ChatAsset[];
   skills?: string[];
   model?: string | null;

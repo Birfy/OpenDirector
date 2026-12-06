@@ -8,6 +8,7 @@ import {
   type ModelSelections,
 } from "../backend/chat";
 import { assistantModelSelection } from "./agentPreferences";
+import { assistantFailureText } from "./assistantFailure";
 import { creationClient } from "../backend/creationClient.ts";
 import { fingerprint } from "../backend/generation.ts";
 import type { BackendModels } from "../backend/models";
@@ -590,7 +591,7 @@ export function AssistantPanel({
                   ? chat.thinkingNow
                     ? t("assistant.activity.thinking")
                     : t("assistant.activity.replying")
-                  : t("assistant.reply.empty"))
+                  : assistantFailureText(message, t) || t("assistant.reply.empty"))
               )}
             </div>
             {!collapsible && message.role === "assistant" && previous?.role === "user" &&
@@ -649,7 +650,7 @@ export function AssistantPanel({
             )}
             {message.role === "user" && !!message.assets?.length && <AttachmentStrip projectId={documentId} assets={message.assets.map(resolveAsset)} />}
             {(message.status === "stopped" ||
-              message.status === "interrupted") && (
+              (message.status === "interrupted" && !message.error)) && (
               <small className="cw-assistant-message-status">
                 {message.status === "stopped"
                   ? t("assistant.panel.stopped")
