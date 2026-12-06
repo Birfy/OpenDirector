@@ -73,7 +73,15 @@ export interface ChatSource {
   url: string;
   title: string;
 }
+export interface InheritedJob {
+  commandId: string;
+  callId: string;
+  name: string;
+  jobId: string | null;
+}
 export interface ChatMessage {
+  revisionOf?: string;
+  inheritedJobs?: InheritedJob[];
   publishedTimelines?: {
     projectId: string;
     eventCursor?: number;
@@ -94,6 +102,7 @@ export interface ChatMessage {
   content?: ReferenceContent | null;
   status: "complete" | "streaming" | "stopped" | "interrupted";
   assets?: ChatAsset[];
+  skills?: string[];
   model?: string | null;
   modelIsCliDefault?: boolean;
   runtimeModel?: string | null;
@@ -138,6 +147,7 @@ export interface ChatDraft {
 }
 export interface Conversation extends ChatDraft {
   messages: ChatMessage[];
+  revision?: number;
 }
 
 export function draftContentIsEmpty(
@@ -180,6 +190,8 @@ export const streamedText = (
 export interface ChatRequest {
   conversationId?: string;
   id: string;
+  revisionOf?: string;
+  expectedRevision?: number;
   modelId?: string;
   text: string;
   content?: ReferenceContent | null;
