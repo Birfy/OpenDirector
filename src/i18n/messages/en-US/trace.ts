@@ -38,6 +38,7 @@ export const trace = {
   "trace.export.button": "Download original trace (.zip)",
   "trace.export.working": "Preparing trace archive…",
   "trace.export.warning": "Original trace logs may contain secrets, prompts, tool arguments, model responses and private paths. Download for local debugging only and review before sharing. Continue?",
+  "trace.export.partial": "The archive was saved. {count} source(s) were omitted because they exceeded the {limit} MiB limit (including ZIP overhead). manifest.json records each omitted source and its original size.",
   "trace.export.failed": "Could not download original traces. No partial archive was saved.",
   "trace.export.cancel": "Cancel",
   "trace.export.blockedRunning": "A turn is still running. Wait for it to finish before downloading original traces.",

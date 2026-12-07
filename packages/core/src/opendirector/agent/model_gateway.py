@@ -1,9 +1,12 @@
 import asyncio
+import base64
 import codecs
 from contextlib import suppress
+import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 from pathlib import Path
 from time import monotonic, time
@@ -21,6 +24,34 @@ from opendirector.integrations.http_settings import (
 
 logger = logging.getLogger(__name__)
 MAX_JSON_USAGE_BYTES = 2 * 1024 * 1024
+_DATA_URI = re.compile(r"data:([^;,\s]*);base64,([A-Za-z0-9+/\s=]+)", re.IGNORECASE)
+
+
+def _data_uri_summary(mime: str, encoded: str) -> dict[str, object]:
+    raw = base64.b64decode(encoded, validate=False)
+    return {"mime": mime or "application/octet-stream", "bytes": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def summarize_traced_payload(value: object) -> object:
+    """Replace data-URI media in a traced payload. The live request is left unchanged."""
+    if isinstance(value, str):
+        if value.startswith("data:") and ";base64," in value[:128]:
+            header, _, encoded = value.partition(",")
+            mime = header[5:].split(";", 1)[0]
+            return _data_uri_summary(mime, encoded)
+        if "data:" in value and ";base64," in value:
+            def replace(match: re.Match[str]) -> str:
+                summary = _data_uri_summary(match.group(1), match.group(2))
+                return f"data:{summary['mime']};base64,{{bytes={summary['bytes']},sha256={summary['sha256']}}}"
+            return _DATA_URI.sub(replace, value)
+        return value
+    if isinstance(value, list):
+        return [summarize_traced_payload(item) for item in value]
+    if isinstance(value, dict):
+        return {key: summarize_traced_payload(item) for key, item in value.items()}
+    return value
+
 
 
 def _token_count(value: object) -> int | None:
@@ -168,6 +199,8 @@ class ModelGateway:
     def trace(self, event: str, request_id: str, **details: object) -> None:
         if self.trace_path is None:
             return
+        if "payload" in details:
+            details = {**details, "payload": summarize_traced_payload(details["payload"])}
         record = {
             "event": event,
             "turnId": self.turn_id,

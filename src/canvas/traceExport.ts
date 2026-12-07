@@ -1,6 +1,8 @@
 /** Exact-byte, user-triggered archive of per-turn raw trace files. No normalization or redaction.
  * Sources are read one at a time, so the archive is not an atomic snapshot: it is only produced
- * when no turn is running before and after the reads, and any inconsistency fails the export. */
+ * when no turn is running before and after the reads, and any inconsistency fails the export.
+ * A source that exceeds the remaining 64 MiB budget is omitted (not fully read) and recorded
+ * in the manifest; the archive is still produced. */
 import { createZip, type ZipEntry } from "./zipArchive.ts";
 import { traceRuntime, traceSources, type ConversationTurn } from "./traceTurns.ts";
 
@@ -44,7 +46,11 @@ export type TraceExportOptions = {
   maxArchiveBytes?: number;
 };
 
-type SourceEntry = { source: string; file?: string; bytes?: number; status: "included" | "missing" | "unsupported" };
+type SourceEntry = {
+  source: string; file?: string; bytes?: number;
+  status: "included" | "missing" | "unsupported" | "omitted";
+};
+export type TraceArchive = Blob & { omitted: number };
 type JobEntry = { jobId: string; status: string; adopted: boolean };
 type ManifestTurn = {
   id: string; number: number; runtime: string; status: string;
@@ -80,15 +86,14 @@ async function discard(response: Response): Promise<void> {
 }
 
 /** Read bytes, not text; cancel the stream on any failure so no response is left open. */
-async function readBytes(response: Response, limit: number, cap: number, signal: AbortSignal,
-  turn: number, source: string): Promise<Uint8Array> {
-  const tooLarge = () => new TraceExportError("tooLarge", { turn, source, limit: cap });
+async function readBytes(response: Response, limit: number, signal: AbortSignal,
+  turn: number, source: string): Promise<Uint8Array | { omitted: number }> {
   const header = response.headers.get("content-length");
   const declared = header !== null && /^\d+$/.test(header) ? Number(header) : undefined;
-  if (declared !== undefined && declared > limit) { await discard(response); throw tooLarge(); }
+  if (declared !== undefined && declared > limit) { await discard(response); return { omitted: declared }; }
   if (!response.body) {
     const value = new Uint8Array(await guard(response.arrayBuffer(), signal));
-    if (value.byteLength > limit) throw tooLarge();
+    if (value.byteLength > limit) return { omitted: value.byteLength };
     if (declared !== undefined && value.byteLength !== declared)
       throw new TraceExportError("incomplete", { turn, source });
     return value;
@@ -102,7 +107,7 @@ async function readBytes(response: Response, limit: number, cap: number, signal:
       const { done, value } = await guard(reader.read(), signal);
       if (done) { finished = true; break; }
       size += value.byteLength;
-      if (size > limit) throw tooLarge();
+      if (size > limit) return { omitted: declared ?? size };
       chunks.push(value);
     }
     if (declared !== undefined && size !== declared) throw new TraceExportError("incomplete", { turn, source });
@@ -165,11 +170,13 @@ function assertIdle(turns: ConversationTurn[]): void {
 
 /**
  * Re-checks turn status, then reads every source as-is. Missing (404) logs appear in the
- * manifest; any other failure, size overrun, timeout or cancellation aborts the whole export
- * and no archive is returned. All turns are included, regardless of which UI panels are expanded.
+ * manifest. A source over the remaining size budget is omitted, recorded with its original
+ * byte count, and the archive is still returned. Any other failure, timeout or cancellation
+ * aborts the whole export and no archive is returned. All turns are included, regardless of
+ * which UI panels are expanded.
  */
 export async function conversationTraceArchive(project: string, conversationId: string,
-  options: TraceExportOptions = {}): Promise<Blob> {
+  options: TraceExportOptions = {}): Promise<TraceArchive> {
   const fetcher = options.fetcher ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const limit = options.maxArchiveBytes ?? MAX_ARCHIVE_BYTES;
   const requestTimeout = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
@@ -216,9 +223,13 @@ export async function conversationTraceArchive(project: string, conversationId: 
           await discard(response);
           throw new TraceExportError("read", { turn: turn.number, source, status: response.status });
         }
-        return readBytes(response, limit - used - archiveOverhead(path), limit, signal, turn.number, source);
+        return readBytes(response, limit - used - archiveOverhead(path), signal, turn.number, source);
       });
       if (!bytes) { sources.push({ source, status: "missing" }); continue; }
+      if ("omitted" in bytes) {
+        sources.push({ source, status: "omitted", bytes: bytes.omitted });
+        continue;
+      }
       files.push({ path, data: bytes, compress: false });
       used += bytes.byteLength + archiveOverhead(path);
       sources.push({ source, file: path, bytes: bytes.byteLength, status: "included" });
@@ -243,5 +254,9 @@ export async function conversationTraceArchive(project: string, conversationId: 
   }, null, 2) + "\n");
   if (used + manifest.length > limit)
     throw new TraceExportError("tooLarge", { source: "manifest.json", limit });
-  return createZip([{ path: "manifest.json", data: manifest, compress: false }, ...files], new Date(generatedAt));
+  const omitted = manifestTurns.reduce(
+    (count, turn) => count + turn.sources.filter((entry) => entry.status === "omitted").length, 0);
+  const blob = await createZip(
+    [{ path: "manifest.json", data: manifest, compress: false }, ...files], new Date(generatedAt));
+  return Object.assign(blob, { omitted });
 }

@@ -359,3 +359,85 @@ def test_split_sse_chunks_and_cache_read_write_token_dialects(tmp_path):
         assert summary['cacheWritePromptTokens'] == 120
         assert summary['cacheHitRate'] == 0.75
     asyncio.run(run())
+
+
+def test_summarize_traced_payload_replaces_data_uris_and_leaves_text():
+    import base64
+    import hashlib
+
+    from opendirector.agent.model_gateway import summarize_traced_payload
+
+    raw = b'\x89PNG' + b'x' * 2000
+    uri = 'data:image/png;base64,' + base64.b64encode(raw).decode()
+    payload = {
+        'messages': [
+            {'role': 'user', 'content': [
+                {'type': 'text', 'text': 'see this'},
+                {'type': 'image_url', 'image_url': {'url': uri}},
+            ]},
+            {'role': 'user', 'content': 'Attached media from tool result:\n' + uri},
+        ]
+    }
+    summarized = summarize_traced_payload(payload)
+    assert payload['messages'][0]['content'][1]['image_url']['url'] == uri
+    url = summarized['messages'][0]['content'][1]['image_url']['url']
+    assert url == {
+        'mime': 'image/png',
+        'bytes': len(raw),
+        'sha256': hashlib.sha256(raw).hexdigest(),
+    }
+    embedded = summarized['messages'][1]['content']
+    assert 'base64,' + base64.b64encode(raw).decode() not in embedded
+    assert f'bytes={len(raw)}' in embedded
+    assert hashlib.sha256(raw).hexdigest() in embedded
+    assert summarize_traced_payload({'messages': [{'role': 'user', 'content': 'hello'}]}) \
+        == {'messages': [{'role': 'user', 'content': 'hello'}]}
+
+
+def test_traced_model_request_keeps_live_images_and_does_not_grow_the_jsonl(tmp_path):
+    import base64
+    import hashlib
+
+    images = [b'\x89PNG' + bytes([index]) * 3000 for index in (1, 2)]
+    uris = ['data:image/jpeg;base64,' + base64.b64encode(image).decode() for image in images]
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(json.loads(request.content.decode('utf-8')))
+        return httpx.Response(200, headers={'content-type': 'application/json'},
+                              json={'choices': [{'message': {'content': 'ok'}}]})
+
+    async def run():
+        async with gateway_server(tmp_path, handler) as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                for count in (1, 2):
+                    content = [{'type': 'image_url', 'image_url': {'url': uri}} for uri in uris[:count]]
+                    async with client.stream(
+                        'POST', url, headers={'Authorization': 'Bearer local-token'},
+                        json={'messages': [{'role': 'user', 'content': content}]},
+                    ) as response:
+                        assert response.status_code == 200
+                        await response.aread()
+
+    asyncio.run(run())
+    assert len(seen) == 2
+    assert seen[0]['messages'][0]['content'][0]['image_url']['url'] == uris[0]
+    assert seen[1]['messages'][0]['content'][1]['image_url']['url'] == uris[1]
+    assert all(uri in json.dumps(seen) for uri in uris)
+
+    logged = [row for row in records(tmp_path) if row['event'] == 'model.request']
+    assert len(logged) == 2
+    first = logged[0]['payload']['messages'][0]['content'][0]['image_url']['url']
+    assert first == {
+        'mime': 'image/jpeg',
+        'bytes': len(images[0]),
+        'sha256': hashlib.sha256(images[0]).hexdigest(),
+    }
+    second = logged[1]['payload']['messages'][0]['content']
+    assert len(second) == 2
+    assert second[1]['image_url']['url']['sha256'] == hashlib.sha256(images[1]).hexdigest()
+    dumped = (tmp_path / 'model.jsonl').read_text()
+    assert 'data:image/jpeg;base64,' not in dumped
+    assert uris[0] not in dumped and uris[1] not in dumped
+    assert (tmp_path / 'model.jsonl').stat().st_size < 8000
+    assert len(uris[0]) + len(uris[1]) > 8000
