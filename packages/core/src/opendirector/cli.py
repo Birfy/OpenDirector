@@ -32,7 +32,6 @@ import typer
 from typer._click.exceptions import UsageError
 
 from opendirector.agent.tools import COMMANDS, command_help
-from opendirector.application.creation_canvas import DELIVERY_GUIDANCE
 from opendirector.domain.creation.assets import (
     ASSET_DOWNLOAD_ENGLISH, ASSET_REVISION_HEADER, AssetDownloadFile, AssetDownloadReceipt,
 )
@@ -729,19 +728,10 @@ class Client:
             self.request("POST", self.path("/queries"),
                 json={"type": kind, "queryId": str(uuid4()), "projectId": str(self.project), **arguments}))
         if kind == "job.get" and result.get("status") == "succeeded" and result.get("asset"):
-            snapshot = self.snapshot()
-            asset_id = result["asset"]["assetId"]
-            results = [value for value in snapshot["results"] if value["asset"]["assetId"] == asset_id]
-            adopted_specs = {spec["id"] for spec in snapshot["generationSpecs"]
-                if any(value["id"] == spec.get("currentResultId") for value in results)}
-            items = [item for item in snapshot["canvasItems"] if
-                (item["binding"]["role"] == "generation" and item["binding"]["objectRef"]["id"] in adopted_specs
-                 and not item["binding"].get("materialOverride")) or
-                (item["binding"]["role"] == "material" and item["binding"]["objectRef"]["assetId"] == asset_id)]
-            result = {**result, "delivery": {"registered": True, "asset": result["asset"],
-                "adopted": bool(adopted_specs), "canvasItems": [{key: item[key] for key in
-                    ("id", "revision", "visible", "position", "width", "height")} for item in items],
-                "guidance": DELIVERY_GUIDANCE}}
+            views = self.query("job.status", objectIds=[result["id"]], waitSeconds=0)["jobs"]
+            delivery = views[0].get("delivery") if views else None
+            if delivery is not None:
+                result = {**result, "delivery": delivery}
         return result
 
 
@@ -854,19 +844,48 @@ def summarize(snapshot):
     }
 
 
-@group("project").command("show", help="Read the current authoritative project snapshot, or only identities and status with --summary.")
+@group("project").command("show", help="Read the current authoritative project snapshot, a compact summary, or specific canvas items.")
 def project_show(ctx: typer.Context,
-                 summary: Annotated[bool, typer.Option("--summary", help="Print identities, revisions and status without full records.")] = False):
+                 summary: Annotated[bool, typer.Option("--summary", help="Print identities, revisions and status without full records.")] = False,
+                 view: Annotated[Literal["full", "summary"], typer.Option("--view", help="Server-side full snapshot or compact object summary.")] = "full",
+                 item_id: Annotated[list[UUID] | None, typer.Option("--item-id", help="Scope output to specific canvas item UUIDs. Repeat for multiple items.")] = None):
     client = ctx.obj
     client.command = ctx.command_path
+    if summary and (view != "full" or item_id):
+        raise typer.BadParameter("Do not combine --summary with --view summary or --item-id.")
+    if summary:
+        if client.live:
+            context = client.call("read_project", {})
+            value = summarize(context["project"])
+            emit({**value, "turnReferences": context.get("turnReferences", [])})
+        else:
+            emit(summarize(client.snapshot()))
+        return
+    if view == "full" and not item_id:
+        if client.live:
+            context = client.call("read_project", {})
+            emit({**context["project"], "turnReferences": context.get("turnReferences", [])})
+        else:
+            emit(client.snapshot())
+        return
     if client.live:
-        context = client.call("read_project", {})
-        snapshot = context["project"]
-        value = summarize(snapshot) if summary else snapshot
-        emit({**value, "turnReferences": context.get("turnReferences", [])})
+        args: dict[str, object] = {"view": view}
+        if item_id:
+            args["itemIds"] = [str(item) for item in item_id]
+        context = client.call("read_project", args)
+        emit({**context["project"], "turnReferences": context.get("turnReferences", [])})
     else:
-        snapshot = client.snapshot()
-        emit(summarize(snapshot) if summary else snapshot)
+        emit(client.query("project.get", view=view, itemIds=[str(item) for item in (item_id or ())]))
+
+
+@group("generation").command("precheck", help="Validate and estimate generation configurations without creating jobs.")
+def generation_precheck(ctx: typer.Context,
+                        spec_id: Annotated[list[UUID], typer.Option(help="Target generation spec UUID. Repeat for batch precheck.")]):
+    ctx.obj.command = ctx.command_path
+    result = ctx.obj.query("generation.precheck", specIds=[str(item) for item in spec_id])
+    emit(result)
+    if not result.get("allReady", False):
+        raise typer.Exit(1)
 
 
 @group("project").command("list", help="List available projects.")
