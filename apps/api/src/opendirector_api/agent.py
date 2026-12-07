@@ -36,6 +36,29 @@ from opendirector_api.localization import localized_error_for_language
 
 logger = logging.getLogger(__name__)
 
+class _LeaseLost(Exception):
+    """The running turn no longer holds the project agent session."""
+
+
+async def _next_event_or_lease_loss(iterator, lost: asyncio.Event):
+    """Return the next stream event, or raise _LeaseLost if the session is gone."""
+    if lost.is_set():
+        raise _LeaseLost
+    pulled = asyncio.create_task(anext(iterator))
+    watch = asyncio.create_task(lost.wait())
+    try:
+        await asyncio.wait({pulled, watch}, return_when=asyncio.FIRST_COMPLETED)
+        if pulled.done():
+            return pulled.result()
+        raise _LeaseLost
+    finally:
+        for task in (watch, pulled):
+            if not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+
 
 Runtime = RuntimeId
 TRACE_CHUNK_BYTES = 512 * 1024
@@ -289,6 +312,8 @@ class Conversations:
                              revision=value.get('revision', 0) + 1)
                 changed = True
             if finish is not None:
+                if agent_session is not None:
+                    self.projects.local.require_live_agent_session(db, project_id, agent_session)
                 # Unlike job results, directly published files can later be deleted.
                 # Keep just their immutable identity with the reply that delivered them.
                 if finish_turn_id is not None:
@@ -871,6 +896,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         timing: dict = {}
         turn_started = time.monotonic()
         renewal: asyncio.Task | None = None
+        lost = asyncio.Event()
 
         async def renew_session() -> None:
             """Keep the project writable while a turn outlives the lease it started under."""
@@ -878,6 +904,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 await asyncio.sleep(projects.local.LEASE_SECONDS / 3)
                 try:
                     if not await asyncio.to_thread(projects.local.renew_agent_session, run_session):
+                        lost.set()
                         return
                 except Exception:
                     logger.exception(f'agent.session.renew.failed project_id={project_id}')
@@ -921,7 +948,15 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 earlier_references=tuple(TurnReference.model_validate(ref) for reply in active[:-2]
                     for ref in reply.get('turnReferences', [])))
             async with aclosing(runtimes.stream(run)) as stream:
-                async for event in stream:
+                iterator = stream.__aiter__()
+                while True:
+                    try:
+                        event = await _next_event_or_lease_loss(iterator, lost)
+                    except _LeaseLost:
+                        status = 'interrupted'
+                        break
+                    except StopAsyncIteration:
+                        break
                     if event['type'] == 'delta':
                         text += event['text']
                         inherited = ([source for source in referenced_sources(text, previous_sources)
@@ -983,7 +1018,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                     **({'plan': steps} if steps is not None else {}),
                     **({'error': error, 'errorCode': error_code} if error else {})},
                     conversation_id=chain.conversation_id,
-                    finish_turn_id=turn_id, edited_documents=edited_documents)
+                    finish_turn_id=turn_id, edited_documents=edited_documents,
+                    agent_session=run_session)
             except Exception:
                 logger.exception(f'agent.turn.unfinished project_id={project_id} turn_id={turn_id}')
                 saved = None

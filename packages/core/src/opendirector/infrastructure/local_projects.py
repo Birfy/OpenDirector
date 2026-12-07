@@ -208,6 +208,11 @@ class LocalProjects:
             return bool(db.execute("UPDATE sessions SET expires=? WHERE id=? AND expires>?",
                                    (now + self.LEASE_SECONDS, self.agent_session_key(session), now)).rowcount)
 
+    def require_live_agent_session(self, db, project_id, session: str) -> None:
+        existing = self.active_agent_session(db, project_id)
+        if existing is None or existing["id"] != self.agent_session_key(session):
+            raise ProjectError("本轮已失去项目执行权，结果未写入。", 409, code="agent_turn_superseded")
+
     def release_agent_session(self, session: str):
         self.release(self.agent_session_key(session))
 
