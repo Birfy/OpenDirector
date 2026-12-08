@@ -32,6 +32,7 @@ import {
   currentReferences,
   fingerprintMatches,
   referenceContent,
+  referencedCanvasNodeIds,
   type ReferenceAsset,
 } from "./chatReferenceContent.ts";
 import {
@@ -44,7 +45,8 @@ import type { CanvasNode } from "./model";
 import {
   pendingCanvasReferences,
   pendingReferenceInsertion,
-  samePendingReferences,
+  sameStagedPendingReferences,
+  unreferencedPendingItems,
 } from "./pendingCanvasReferences.ts";
 import { assetOptionId, referenceCandidates } from "./referenceCandidates.ts";
 import { type MentionOption } from "./referenceMentions";
@@ -163,6 +165,17 @@ export function AssistantPanel({
     selectionRequest,
   );
   const pending = pendingReferences.pending;
+  const referencedNodeIds = referencedCanvasNodeIds(
+    value.draftContent,
+    chat.referenceAssets,
+  );
+  const staged = pending
+    ? {
+        ...pending,
+        items: unreferencedPendingItems(pending.items, referencedNodeIds),
+      }
+    : null;
+  const stagedCount = staged?.items.length ?? 0;
   const [checkingReferences, setCheckingReferences] = useState(false);
   const confirming = useRef<AbortController | null>(null);
   // Keep the canvas defaulting new nodes to the model this dialog is using.
@@ -295,9 +308,12 @@ export function AssistantPanel({
       log.current.scrollTop = log.current.scrollHeight;
   }, [value.messages, open, results]);
   useEffect(() => () => confirming.current?.abort(), [pending?.id]);
+  useEffect(() => {
+    if (pending && !stagedCount) pendingReferences.cancel();
+  }, [pending, stagedCount, pendingReferences.cancel]);
   const confirmPending = async (end: number) => {
-    if (!pending || referenceDisabled || confirming.current) return;
-    const batch = pending,
+    if (!staged || referenceDisabled || confirming.current) return;
+    const batch = staged,
       before = latest.current.value;
     const abort = new AbortController();
     confirming.current = abort;
@@ -307,8 +323,9 @@ export function AssistantPanel({
       pendingReferences.isCurrent(batch.id) &&
       latest.current.value.draft === before.draft &&
       latest.current.value.draftContent === before.draftContent &&
-      samePendingReferences(
-        pendingCanvasReferences(latest.current.selectedNodes),
+      sameStagedPendingReferences(
+        latest.current.selectedNodes,
+        referencedNodeIds,
         batch.items,
       );
     try {
@@ -713,7 +730,7 @@ export function AssistantPanel({
             void chat.send();
           }}
         >
-          {pending && (
+          {stagedCount > 0 && staged && (
             <div
               className="cw-pending-references"
               data-pending-references
@@ -722,7 +739,7 @@ export function AssistantPanel({
             >
               <div className="cw-pending-reference-heading">
                 <span role="status">
-                  {t("assistant.panel.pendingCount", { count: pending.items.length })} ·{" "}
+                  {t("assistant.panel.pendingCount", { count: staged.items.length })} ·{" "}
                   {referenceDisabled
                     ? t("assistant.panel.pendingDisabled")
                     : t("assistant.panel.pendingHint")}
@@ -736,7 +753,7 @@ export function AssistantPanel({
                 </button>
               </div>
               <div className="cw-pending-reference-list">
-                {pending.items.map((item) => (
+                {staged.items.map((item) => (
                   <div
                     key={item.nodeId}
                     className={`cw-pending-reference${item.error ? " is-invalid" : ""}`}
@@ -844,7 +861,7 @@ export function AssistantPanel({
             loading={false}
             loadError=""
             onConfirmPending={
-              pending ? (at) => void confirmPending(at.end) : undefined
+              stagedCount > 0 ? (at) => void confirmPending(at.end) : undefined
             }
             onChange={chat.setContent}
             onPasteFiles={(files) => void upload(files)}
@@ -854,7 +871,6 @@ export function AssistantPanel({
               void chat.send();
             }}
           />
-          <AttachmentStrip projectId={documentId} assets={value.assets.map(resolveAsset)} />
           <div className="cw-assistant-toolbar">
             {!readOnly && projectAssetsButton}
             <button
