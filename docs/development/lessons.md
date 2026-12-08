@@ -38,6 +38,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## Model capabilities and requests can diverge
 
+- **Storage prerequisite follow-up:** [PR #726's core check](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47777328294/job/146487943651) reproduced an Ark TOS requirement blocking a self-hosted FastH3 video reference. The preparation method was inherited by other adapters. Scope transport prerequisites to the active protocol and test both self-hosted admission without TOS and Ark rejection before admission without its storage. / **存储前置检查补充：** 公共素材准备方法可能被其他适配器继承；传输配置要求应限定实际协议，同时验证自托管视频无需 TOS、方舟缺少配置时不接受任务。
+
 - **Trigger:** Creating a generation node, configuring model capabilities, or constructing a provider request.
 - **Lesson:** Defaults, reference slots, and request parameters can fail at different layers. Commit `f623fedd` corrected node defaults that did not match the adapter; `f9e358cf` filled the last-frame slot for models that support it; `1bafbbd6` corrected an integer duration sent to Ark as a float.
 - **Check:** Trace representative input from the relevant UI or Agent entry point through backend validation to the provider request. Check that unsupported input does not create a job. Distinguish protocol mocks from real service evidence.
@@ -46,6 +48,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Reference merge follow-up:** Combining [#308](https://github.com/ThinkFlowLab/OpenDirector/pull/308) with #266 could merge cleanly while selecting capabilities from followed references and counting limits from followed plus pinned references. Use the same prepared reference list for both checks; verify pinned-only, mixed and duplicate-asset inputs after reopening. / **参考素材整合补充：** 能力选择和数量限制共用一次计算的请求素材，检查重开后的固定素材、混合素材及相同资产的去重；Git 自动合并成功不能证明两处使用相同输入。
 
 ## Operations across boundaries can lose identity or context
+
+- **Manifest-read follow-up:** Investigating [PR #726](https://github.com/ThinkFlowLab/OpenDirector/pull/726), a local Windows browser run hit `PermissionError` while scanning `project.json`. The scan omitted the still-existing project and a negative lookup returned 404. Retry permission denials within a fixed bound and preserve terminal I/O failures when the catalog cannot prove absence; incomplete scans must not authorize a duplicate project. [HTTP regressions](../../tests/test_catalog_read_failures.py) cover recovery, persistent failures, real missing IDs, creation and readable neighboring projects. / **清单读取补充：** 扫描时短暂拒读不能等同于工程不存在；有限重试后仍失败，应报告存储问题。目录未读全时不能据此创建重复标识的工程，同时保留真实缺失和其他可读工程的正常行为。
 
 - **Trigger:** Importing a project, referencing assets across conversation turns, or switching projects during a run.
 - **Lesson:** Commit `e8c29c9b` fixed provenance and creation-order problems in a canvas archive round trip; `44857448` fixed asset context across turns; `00d8899c` fixed Agent runs stopping when switching projects. These are different defects, but each shows that the current display alone cannot establish state and context.
