@@ -28,10 +28,12 @@ import { AgentPicker } from "./AgentPicker";
 import { ModelPicker } from "./AssistantPickers";
 import { SkillPicker } from "./SkillPicker";
 import { CanvasIcon } from "./CanvasIcon";
+import { maskSecrets } from "./secretText.ts";
 import {
   currentReferences,
   fingerprintMatches,
   referenceContent,
+  referencedCanvasNodeIds,
   type ReferenceAsset,
 } from "./chatReferenceContent.ts";
 import {
@@ -44,7 +46,8 @@ import type { CanvasNode } from "./model";
 import {
   pendingCanvasReferences,
   pendingReferenceInsertion,
-  samePendingReferences,
+  sameStagedPendingReferences,
+  unreferencedPendingItems,
 } from "./pendingCanvasReferences.ts";
 import { assetOptionId, referenceCandidates } from "./referenceCandidates.ts";
 import { type MentionOption } from "./referenceMentions";
@@ -148,6 +151,7 @@ export function AssistantPanel({
   const assetListAnchor = useRef<HTMLSpanElement>(null);
   const [projectAssetsOpen, setProjectAssetsOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
   const [dragOver, setDragOver] = useState(false);
   const [mediaPreview, setMediaPreview] = useState<{assetId: string; anchor: DOMRect} | null>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -163,6 +167,17 @@ export function AssistantPanel({
     selectionRequest,
   );
   const pending = pendingReferences.pending;
+  const referencedNodeIds = referencedCanvasNodeIds(
+    value.draftContent,
+    chat.referenceAssets,
+  );
+  const staged = pending
+    ? {
+        ...pending,
+        items: unreferencedPendingItems(pending.items, referencedNodeIds),
+      }
+    : null;
+  const stagedCount = staged?.items.length ?? 0;
   const [checkingReferences, setCheckingReferences] = useState(false);
   const confirming = useRef<AbortController | null>(null);
   // Keep the canvas defaulting new nodes to the model this dialog is using.
@@ -196,6 +211,15 @@ export function AssistantPanel({
       ? t("assistant.sessions.disabled.loading")
       : chat.sending
         ? t("assistant.sessions.disabled.sending")
+        : chat.adding || checkingReferences
+          ? t("assistant.sessions.disabled.adding")
+          : "";
+  const sessionActionDisabledReason = readOnly
+    ? t("canvas.workspace.preview.mode")
+    : chat.changing
+      ? t("assistant.sessions.disabled.switching")
+      : !chat.loaded
+        ? t("assistant.sessions.disabled.loading")
         : chat.adding || checkingReferences
           ? t("assistant.sessions.disabled.adding")
           : "";
@@ -286,9 +310,12 @@ export function AssistantPanel({
       log.current.scrollTop = log.current.scrollHeight;
   }, [value.messages, open, results]);
   useEffect(() => () => confirming.current?.abort(), [pending?.id]);
+  useEffect(() => {
+    if (pending && !stagedCount) pendingReferences.cancel();
+  }, [pending, stagedCount, pendingReferences.cancel]);
   const confirmPending = async (end: number) => {
-    if (!pending || referenceDisabled || confirming.current) return;
-    const batch = pending,
+    if (!staged || referenceDisabled || confirming.current) return;
+    const batch = staged,
       before = latest.current.value;
     const abort = new AbortController();
     confirming.current = abort;
@@ -298,8 +325,9 @@ export function AssistantPanel({
       pendingReferences.isCurrent(batch.id) &&
       latest.current.value.draft === before.draft &&
       latest.current.value.draftContent === before.draftContent &&
-      samePendingReferences(
-        pendingCanvasReferences(latest.current.selectedNodes),
+      sameStagedPendingReferences(
+        latest.current.selectedNodes,
+        referencedNodeIds,
         batch.items,
       );
     try {
@@ -334,15 +362,7 @@ export function AssistantPanel({
   };
 
   const mentionOptions = open
-    ? referenceCandidates(visibleNodes, []).map((option) => ({
-        ...option,
-        disabledReason:
-          option.disabledReason ||
-          (value.assets.length >= 64 &&
-          !value.assets.some((asset) => option.id === assetOptionId(asset))
-            ? t("assistant.panel.mentionLimit")
-            : null),
-      }))
+    ? referenceCandidates(visibleNodes, [])
     : [];
   const chooseMention = async (option: MentionOption, signal: AbortSignal) => {
     if (option.id.startsWith("node:")) {
@@ -385,6 +405,7 @@ export function AssistantPanel({
   }
 
   useEffect(() => {setMediaPreview(null);}, [documentId, value.conversationId, open]);
+  useEffect(() => {setRevealed(new Set());}, [documentId, value.conversationId]);
   useEffect(() => {
     const closePreview = () => setMediaPreview(null);
     window.addEventListener("resize", closePreview);
@@ -474,11 +495,16 @@ export function AssistantPanel({
         loading={chat.threadsLoading}
         error={chat.threadsError}
         disabledReason={sessionDisabledReason}
+        actionDisabledReason={sessionActionDisabledReason}
         changing={chat.changing}
+        threadBusy={chat.threadBusy}
+        cleanupPending={chat.cleanupPending}
         onRefresh={() =>
           void chat.refreshConversations(chat.loaded && !chat.changing)
         }
         onChange={changeConversation}
+        onRename={chat.renameThread}
+        onDelete={chat.deleteThread}
         onClose={onClose}
         collapsible={collapsible}
         placement={collapsible && !layout.mobile ? layout : undefined}
@@ -523,6 +549,8 @@ export function AssistantPanel({
               turn: previous.id,
               runtime: message.runtime === "default" ? "opencode" : message.runtime ?? "opencode",
             });
+          const hidesSecret = message.role === "user" && !!message.text && maskSecrets(message.text) !== message.text;
+          const masked = hidesSecret && !revealed.has(message.id);
           return (
           <article
             key={message.id}
@@ -560,7 +588,7 @@ export function AssistantPanel({
                   t,
                 ).map((part, index) =>
                   part.type === "text" ? (
-                    part.text
+                    masked ? maskSecrets(part.text) : part.text
                   ) : part.type === "skill" ? (
                     <span key={index} className="cw-chat-skill-token">/{part.name}</span>
                   ) : (
@@ -586,7 +614,7 @@ export function AssistantPanel({
                   ),
                 )
               ) : (
-                message.text ||
+                (masked ? maskSecrets(message.text) : message.text) ||
                 (message.status === "streaming"
                   ? chat.thinkingNow
                     ? t("assistant.activity.thinking")
@@ -594,6 +622,21 @@ export function AssistantPanel({
                   : assistantFailureText(message, t) || t("assistant.reply.empty"))
               )}
             </div>
+            {hidesSecret && (
+              <button
+                type="button"
+                className="cw-assistant-secret-toggle"
+                aria-label={t(masked ? "models.service.showKey" : "models.service.hideKey")}
+                title={t(masked ? "models.service.showKey" : "models.service.hideKey")}
+                onClick={() => setRevealed((previous) => {
+                  const next = new Set(previous);
+                  if (!next.delete(message.id)) next.add(message.id);
+                  return next;
+                })}
+              >
+                <CanvasIcon name={masked ? "preview" : "previewOff"} size={15} />
+              </button>
+            )}
             {!collapsible && message.role === "assistant" && previous?.role === "user" &&
               results.get(previous.id)?.map((result) => (
                 <AssistantResultCard
@@ -707,7 +750,7 @@ export function AssistantPanel({
             void chat.send();
           }}
         >
-          {pending && (
+          {stagedCount > 0 && staged && (
             <div
               className="cw-pending-references"
               data-pending-references
@@ -716,7 +759,7 @@ export function AssistantPanel({
             >
               <div className="cw-pending-reference-heading">
                 <span role="status">
-                  {t("assistant.panel.pendingCount", { count: pending.items.length })} ·{" "}
+                  {t("assistant.panel.pendingCount", { count: staged.items.length })} ·{" "}
                   {referenceDisabled
                     ? t("assistant.panel.pendingDisabled")
                     : t("assistant.panel.pendingHint")}
@@ -730,7 +773,7 @@ export function AssistantPanel({
                 </button>
               </div>
               <div className="cw-pending-reference-list">
-                {pending.items.map((item) => (
+                {staged.items.map((item) => (
                   <div
                     key={item.nodeId}
                     className={`cw-pending-reference${item.error ? " is-invalid" : ""}`}
@@ -838,7 +881,7 @@ export function AssistantPanel({
             loading={false}
             loadError=""
             onConfirmPending={
-              pending ? (at) => void confirmPending(at.end) : undefined
+              stagedCount > 0 ? (at) => void confirmPending(at.end) : undefined
             }
             onChange={chat.setContent}
             onPasteFiles={(files) => void upload(files)}
@@ -848,7 +891,6 @@ export function AssistantPanel({
               void chat.send();
             }}
           />
-          <AttachmentStrip projectId={documentId} assets={value.assets.map(resolveAsset)} />
           <div className="cw-assistant-toolbar">
             {!readOnly && projectAssetsButton}
             <button
@@ -856,7 +898,7 @@ export function AssistantPanel({
               className="cw-assistant-icon-button cw-assistant-upload"
               aria-label={t("assistant.panel.upload")}
               title={t("assistant.panel.uploadHint")}
-              disabled={referenceDisabled || value.assets.length >= 64}
+              disabled={referenceDisabled}
               onClick={() => fileInput.current?.click()}
             >
               {collapsible ? (
