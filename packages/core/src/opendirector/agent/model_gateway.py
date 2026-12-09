@@ -28,9 +28,12 @@ _DATA_URI = re.compile(r"data:([^;,\s]*);base64,([A-Za-z0-9+/\s=]+)", re.IGNOREC
 
 
 def _data_uri_summary(mime: str, encoded: str) -> dict[str, object]:
-    raw = base64.b64decode(encoded, validate=False)
-    return {"mime": mime or "application/octet-stream", "bytes": len(raw),
-            "sha256": hashlib.sha256(raw).hexdigest()}
+    mime = mime or "application/octet-stream"
+    try:
+        raw = base64.b64decode(encoded, validate=False)
+    except ValueError:
+        return {"mime": mime, "undecodable": True}
+    return {"mime": mime, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
 
 
 def summarize_traced_payload(value: object) -> object:
@@ -43,6 +46,8 @@ def summarize_traced_payload(value: object) -> object:
         if "data:" in value and ";base64," in value:
             def replace(match: re.Match[str]) -> str:
                 summary = _data_uri_summary(match.group(1), match.group(2))
+                if summary.get("undecodable"):
+                    return f"data:{summary['mime']};base64,{{undecodable=true}}"
                 return f"data:{summary['mime']};base64,{{bytes={summary['bytes']},sha256={summary['sha256']}}}"
             return _DATA_URI.sub(replace, value)
         return value
@@ -200,7 +205,11 @@ class ModelGateway:
         if self.trace_path is None:
             return
         if "payload" in details:
-            details = {**details, "payload": summarize_traced_payload(details["payload"])}
+            try:
+                details = {**details, "payload": summarize_traced_payload(details["payload"])}
+            except Exception:
+                logger.exception("Cannot summarize model trace payload for turn %s", self.turn_id)
+                details = {**details, "payload": {"omitted": "trace-summary-failed"}}
         record = {
             "event": event,
             "turnId": self.turn_id,

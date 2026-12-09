@@ -127,7 +127,7 @@ test("total cap includes ZIP overhead: raw bytes that fit alone are omitted when
   const { entries } = await zipOf(archive);
   const manifest = JSON.parse(new TextDecoder().decode(entries[0]!.data));
   assert.deepEqual(manifest.turns[0].sources, [
-    { source: "codex", status: "omitted", bytes: 1000 }]);
+    { source: "codex", status: "omitted", bytes: null, observedBytes: 1000 }]);
   assert.deepEqual(entries.map((entry) => entry.name), ["manifest.json"]);
 });
 
@@ -147,7 +147,8 @@ test("second source over the cumulative cap is omitted, with chunked and declare
   const manifest = JSON.parse(new TextDecoder().decode(entries[0]!.data));
   assert.equal(manifest.turns[0].sources[0].status, "included");
   assert.equal(manifest.turns[1].sources[0].status, "omitted");
-  assert.ok((manifest.turns[1].sources[0].bytes ?? 0) > 600);
+  assert.equal(manifest.turns[1].sources[0].bytes, null, "no Content-Length: the total size is unknown");
+  assert.ok(manifest.turns[1].sources[0].observedBytes > 600);
   assert.ok(entries.some((entry) => entry.name === "turn-0001/codex.jsonl"));
   assert.ok(!entries.some((entry) => entry.name.includes("claude")));
   const declared = spyResponse(async () => ({ done: true, value: undefined }), { "content-length": String(70 * MiB) });
@@ -326,4 +327,37 @@ test("antigravity trace source is exported byte for byte", async () => {
   assert.deepEqual(manifest.turns[0].sources, [
     { source: "antigravity", file: "turn-0001/antigravity.jsonl", bytes: raw.byteLength, status: "included" },
   ]);
+});
+
+test("an omitted stream without Content-Length records the bytes read as a lower bound", async () => {
+  const chunk = new Uint8Array(700);
+  const reader = { cancelled: 0 };
+  const unbounded = () => new Response(new ReadableStream<Uint8Array>({
+    pull(controller) { controller.enqueue(chunk); }, cancel() { reader.cancelled++; } }));
+  const archive = await conversationTraceArchive("p", "c", {
+    maxArchiveBytes: 3000,
+    fetcher: api({ turns: [turn("a", 1, "codex")], logs: { "/a/codex": unbounded } }),
+  });
+  assert.equal(archive.omitted, 1);
+  assert.equal(reader.cancelled, 1, "the rest of the stream is not read to count it");
+  const manifest = JSON.parse(new TextDecoder().decode((await zipOf(archive)).entries[0]!.data));
+  const [entry] = manifest.turns[0].sources;
+  assert.equal(entry.status, "omitted");
+  assert.equal(entry.bytes, null);
+  assert.ok(entry.observedBytes >= 700 && entry.observedBytes % 700 === 0);
+});
+
+test("an omitted stream whose Content-Length is below the bytes read is not reported as exact", async () => {
+  let reads = 0;
+  const lying = spyResponse(async () => (++reads, { done: false, value: new Uint8Array(600) }),
+    { "content-length": "100" });
+  const archive = await conversationTraceArchive("p", "c", {
+    maxArchiveBytes: 3000,
+    fetcher: api({ turns: [turn("a", 1, "codex")], logs: { "/a/codex": () => lying.response } }),
+  });
+  assert.equal(archive.omitted, 1);
+  const manifest = JSON.parse(new TextDecoder().decode((await zipOf(archive)).entries[0]!.data));
+  const [entry] = manifest.turns[0].sources;
+  assert.equal(entry.bytes, null);
+  assert.ok(entry.observedBytes > 100);
 });

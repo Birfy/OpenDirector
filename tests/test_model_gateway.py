@@ -477,3 +477,64 @@ def test_traced_model_request_keeps_live_images_and_does_not_grow_the_jsonl(tmp_
     assert uris[0] not in dumped and uris[1] not in dumped
     assert (tmp_path / 'model.jsonl').stat().st_size < 8000
     assert len(uris[0]) + len(uris[1]) > 8000
+
+
+@pytest.mark.parametrize('text', [
+    'explain the prefix data:image/png;base64,A in this log',
+    'tool output: data:text/plain;base64,abcde',
+    'data:image/png;base64,AA=A',
+], ids=['one-char', 'five-chars', 'bad-padding'])
+def test_undecodable_data_uri_is_traced_as_a_placeholder_and_still_sent(tmp_path, text):
+    from opendirector.agent.model_gateway import summarize_traced_payload
+
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(json.loads(request.content.decode('utf-8')))
+        return httpx.Response(200, headers={'content-type': 'application/json'},
+                              json={'choices': [{'message': {'content': 'ok'}}]})
+
+    async def run():
+        async with gateway_server(tmp_path, handler) as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with client.stream('POST', url, headers={'Authorization': 'Bearer local-token'},
+                                         json={'messages': [{'role': 'user', 'content': text}]}) as response:
+                    assert response.status_code == 200
+                    body = await response.aread()
+                    assert b'ok' in body
+
+    asyncio.run(run())
+    assert [item['messages'][0]['content'] for item in seen] == [text]
+    logged = [row for row in records(tmp_path) if row['event'] == 'model.request']
+    assert len(logged) == 1
+    traced = json.dumps(logged[0]['payload'], ensure_ascii=False)
+    assert 'undecodable' in traced
+    summarized = summarize_traced_payload('data:image/png;base64,A')
+    assert summarized == {'mime': 'image/png', 'undecodable': True}
+
+
+def test_trace_summary_failure_does_not_fail_the_live_request(tmp_path, monkeypatch):
+    from opendirector.agent import model_gateway
+
+    def broken(value):
+        raise RuntimeError('summary bug')
+
+    monkeypatch.setattr(model_gateway, 'summarize_traced_payload', broken)
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(json.loads(request.content.decode('utf-8')))
+        return httpx.Response(200, headers={'content-type': 'application/json'},
+                              json={'choices': [{'message': {'content': 'ok'}}]})
+
+    async def run():
+        async with gateway_server(tmp_path, handler) as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert b'ok' in await response.aread()
+
+    asyncio.run(run())
+    assert [item['messages'][0]['content'] for item in seen] == ['hello']
+    logged = [row for row in records(tmp_path) if row['event'] == 'model.request']
+    assert [row['payload'] for row in logged] == [{'omitted': 'trace-summary-failed'}]

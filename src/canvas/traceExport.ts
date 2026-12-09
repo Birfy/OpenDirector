@@ -47,7 +47,7 @@ export type TraceExportOptions = {
 };
 
 type SourceEntry = {
-  source: string; file?: string; bytes?: number;
+  source: string; file?: string; bytes?: number | null; observedBytes?: number;
   status: "included" | "missing" | "unsupported" | "omitted";
 };
 export type TraceArchive = Blob & { omitted: number };
@@ -86,14 +86,18 @@ async function discard(response: Response): Promise<void> {
 }
 
 /** Read bytes, not text; cancel the stream on any failure so no response is left open. */
+/** An omitted source: `bytes` is its exact size when known, otherwise null and `observedBytes`
+ * is how much was read before the read stopped (a lower bound). */
+export type OmittedSource = { omitted: true; bytes: number | null; observedBytes?: number };
+
 async function readBytes(response: Response, limit: number, signal: AbortSignal,
-  turn: number, source: string): Promise<Uint8Array | { omitted: number }> {
+  turn: number, source: string): Promise<Uint8Array | OmittedSource> {
   const header = response.headers.get("content-length");
   const declared = header !== null && /^\d+$/.test(header) ? Number(header) : undefined;
-  if (declared !== undefined && declared > limit) { await discard(response); return { omitted: declared }; }
+  if (declared !== undefined && declared > limit) { await discard(response); return { omitted: true, bytes: declared }; }
   if (!response.body) {
     const value = new Uint8Array(await guard(response.arrayBuffer(), signal));
-    if (value.byteLength > limit) return { omitted: value.byteLength };
+    if (value.byteLength > limit) return { omitted: true, bytes: value.byteLength };
     if (declared !== undefined && value.byteLength !== declared)
       throw new TraceExportError("incomplete", { turn, source });
     return value;
@@ -107,7 +111,11 @@ async function readBytes(response: Response, limit: number, signal: AbortSignal,
       const { done, value } = await guard(reader.read(), signal);
       if (done) { finished = true; break; }
       size += value.byteLength;
-      if (size > limit) return { omitted: declared ?? size };
+      if (size > limit) {
+        return declared !== undefined && declared >= size
+          ? { omitted: true, bytes: declared }
+          : { omitted: true, bytes: null, observedBytes: size };
+      }
       chunks.push(value);
     }
     if (declared !== undefined && size !== declared) throw new TraceExportError("incomplete", { turn, source });
@@ -227,7 +235,8 @@ export async function conversationTraceArchive(project: string, conversationId: 
       });
       if (!bytes) { sources.push({ source, status: "missing" }); continue; }
       if ("omitted" in bytes) {
-        sources.push({ source, status: "omitted", bytes: bytes.omitted });
+        sources.push({ source, status: "omitted", bytes: bytes.bytes,
+          ...(bytes.observedBytes !== undefined ? { observedBytes: bytes.observedBytes } : {}) });
         continue;
       }
       files.push({ path, data: bytes, compress: false });
