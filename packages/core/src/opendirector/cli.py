@@ -1880,8 +1880,10 @@ def text_asset(client, item):
 
 def text_asset_name(title=None, file=None, previous_name=None):
     """Previous version's name, else `--title`, else the `--file` name, else `text.md`."""
+    if isinstance(previous_name, str) and previous_name.strip():
+        return previous_name
     file_name = Path(file).name if file is not None and str(file) != "-" else None
-    for candidate in (previous_name, title, file_name):
+    for candidate in (title, file_name):
         source = (candidate or "").strip()
         source = "".join("_" if ord(char) < 32 or char in "/\\" else char for char in source).strip()
         for suffix in (".md", ".txt"):
