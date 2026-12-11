@@ -538,3 +538,26 @@ def test_trace_summary_failure_does_not_fail_the_live_request(tmp_path, monkeypa
     assert [item['messages'][0]['content'] for item in seen] == ['hello']
     logged = [row for row in records(tmp_path) if row['event'] == 'model.request']
     assert [row['payload'] for row in logged] == [{'omitted': 'trace-summary-failed'}]
+
+
+def test_trace_summary_keeps_text_after_an_embedded_image_uri():
+    import base64
+    import hashlib
+
+    from opendirector.agent.model_gateway import summarize_traced_payload
+
+    raw = b'\x89PNG' + b'x' * 300
+    encoded = base64.b64encode(raw).decode()
+    uri = 'data:image/png;base64,' + encoded
+    placeholder = f'data:image/png;base64,{{bytes={len(raw)},sha256={hashlib.sha256(raw).hexdigest()}}}'
+
+    after_newline = 'tool result: ' + uri + '\n说明 after newline preserved'
+    assert summarize_traced_payload(after_newline) == 'tool result: ' + placeholder + '\n说明 after newline preserved'
+    assert summarize_traced_payload(uri + '\n说明 after newline preserved') == placeholder + '\n说明 after newline preserved'
+    assert summarize_traced_payload('tool result: ' + uri + ' 说明 after space') == 'tool result: ' + placeholder + ' 说明 after space'
+    assert summarize_traced_payload(uri + ' trailing words') == placeholder + ' trailing words'
+
+    wrapped = '\n'.join(encoded[index:index + 76] for index in range(0, len(encoded), 76))
+    assert summarize_traced_payload('a data:image/png;base64,' + wrapped + '\nnext line') == 'a ' + placeholder + '\nnext line'
+    assert summarize_traced_payload('data:image/png;base64,' + wrapped) == {
+        'mime': 'image/png', 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}

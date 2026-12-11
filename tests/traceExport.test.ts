@@ -361,3 +361,31 @@ test("an omitted stream whose Content-Length is below the bytes read is not repo
   assert.equal(entry.bytes, null);
   assert.ok(entry.observedBytes > 100);
 });
+
+test("near-cap archive reclaims an included source so the manifest still fits and a ZIP is returned", async () => {
+  const logs = { "/a/model": encoder.encode("m".repeat(3000) + "\n"), "/a/opencode": encoder.encode("o".repeat(2000) + "\n") };
+  const setup = { turns: [turn("a", 1)], logs };
+  const generatedAt = "2026-11-25T00:00:00Z";
+  const full = await conversationTraceArchive("p", "c", { fetcher: api(setup), generatedAt });
+  assert.equal(full.omitted, 0);
+  for (const limit of [full.size - 1, full.size - 40, full.size - 120]) {
+    const archive = await conversationTraceArchive("p", "c", { fetcher: api(setup), generatedAt, maxArchiveBytes: limit });
+    assert.ok(archive.size <= limit, `archive ${archive.size} exceeds ${limit}`);
+    assert.equal(archive.omitted, 1);
+    const { entries } = await zipOf(archive);
+    assert.deepEqual(entries.map((entry) => entry.name), ["manifest.json", "turn-0001/model.jsonl"]);
+    const manifest = JSON.parse(new TextDecoder().decode(entries[0]!.data));
+    assert.deepEqual(manifest.turns[0].sources, [
+      { source: "model", file: "turn-0001/model.jsonl", bytes: 3001, status: "included" },
+      { source: "opencode", status: "omitted", bytes: 2001 }]);
+  }
+  const exact = await conversationTraceArchive("p", "c", { fetcher: api(setup), generatedAt, maxArchiveBytes: full.size });
+  assert.equal(exact.omitted, 0);
+  assert.equal(exact.size, full.size);
+});
+
+test("a cap smaller than the manifest alone still fails instead of returning an empty archive", async () => {
+  await failure(conversationTraceArchive("p", "c", {
+    fetcher: api({ turns: [turn("a", 1)], logs: { "/a/model": encoder.encode("m\n") } }), maxArchiveBytes: 200,
+  }), "tooLarge");
+});

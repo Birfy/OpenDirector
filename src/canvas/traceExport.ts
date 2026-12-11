@@ -254,13 +254,25 @@ export async function conversationTraceArchive(project: string, conversationId: 
   const key = (list: ConversationTurn[]) => JSON.stringify(list.map((turn) => [turn.id, turn.status]));
   if (key(after) !== key(turns)) throw new TraceExportError("changed");
 
-  const manifest = encoder.encode(JSON.stringify({
+  const encodeManifest = () => encoder.encode(JSON.stringify({
     format: "opendirector-original-trace-archive", version: 1,
     projectId: project, conversationId, exportedAt: generatedAt,
     snapshot: "Each source file was read separately after confirming no turn was running, and turn status was re-checked afterwards. This is not an atomic snapshot across files.",
     warning: "Original trace data may include credentials, prompts, tool inputs/outputs and private paths. Review before sharing.",
     turns: manifestTurns,
   }, null, 2) + "\n");
+  let manifest = encodeManifest();
+  while (used + manifest.length > limit && files.length > 0) {
+    const dropped = files.pop()!;
+    used -= dropped.data.byteLength + archiveOverhead(dropped.path);
+    const entry = manifestTurns.flatMap((turn) => turn.sources).find((source) => source.file === dropped.path);
+    if (entry) {
+      delete entry.file;
+      entry.status = "omitted";
+      entry.bytes = dropped.data.byteLength;
+    }
+    manifest = encodeManifest();
+  }
   if (used + manifest.length > limit)
     throw new TraceExportError("tooLarge", { source: "manifest.json", limit });
   const omitted = manifestTurns.reduce(
