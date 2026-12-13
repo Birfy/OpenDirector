@@ -10,12 +10,12 @@ from fastapi import Request
 
 
 from opendirector.domain.timeline_errors import timeline_error_message
-from opendirector.domain.url_import import url_import_message
+from opendirector.domain.library.url_import import url_import_message
 
 from opendirector.domain.creation.commands import CommandReceipt
 from opendirector.domain.creation.contract_messages import contract_message
-from opendirector.domain.capabilities import Capability
-from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
+from opendirector.domain.providers.capabilities import Capability
+from opendirector.domain.providers.capability_messages import english_capability_message, missing_tool_model_message
 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 
@@ -90,6 +90,11 @@ ENGLISH_BY_CODE = {
     'prompt_optimization_provider': 'The text model could not optimize the prompt. Check its settings and try again. Your original text was kept.',
     'image_quality_unsupported': 'This model does not support the selected image quality. Choose Auto or select another model.',
     'audio_music_unsupported': 'Seed Audio creates narration and dialogue only. Use a music model for instrumental music.',
+    'reference_image_too_small': 'A reference image is smaller than the service minimum. Use a larger image.',
+    'reference_image_ratio': 'A reference image is too elongated: scaling it to the service maximum would leave its short edge below the minimum. Crop it first.',
+    'reference_image_unreadable': 'A reference image could not be read, so it was not scaled. Check that the file is intact.',
+    'reference_image_bytes': 'A reference image is still over the size limit after scaling. Use a smaller image.',
+    'reference_image_format': 'A reference image needs scaling before it can be sent, but its format cannot be scaled. Convert it to PNG, JPEG or WEBP.',
     'audio_mode_required': 'Seed Audio needs the all-purpose dubbing mode.',
     'audio_task_unsupported': 'This Seed Audio adapter does not implement that audio task yet.',
     'seed_audio_base_url': 'Seed Audio 1.5 needs the Ark content-generation base URL ending in /api/v3. Add the Seed Audio preset instead.',
@@ -254,6 +259,19 @@ ENGLISH_BY_CODE = {
     "missing_object": "The requested item no longer exists.",
     "not_found": "The requested item no longer exists.",
     "revision_conflict": "This item changed since it was loaded. Reload it and try again.",
+    "ask_mode_runtime_unsupported": "This Agent runtime does not support Ask mode. Choose a runtime that supports Ask mode.",
+    "task_conversation_changed": "Switch back to the conversation that owns this task before continuing.",
+    "task_waiting_input": "This task already has an unanswered question. Wait for the answer before continuing.",
+    "decision_answer_invalid": (
+        "Answer every required question and submit at most one answer per current question. "
+        "Choose from the available options or enter nonblank custom text."
+    ),
+    "decision_answer_conflict": "A different answer was already submitted for this question. Review the saved answer before continuing.",
+    "decision_version_invalidated": "This question is no longer valid. Check the current task status before continuing.",
+    "plan_revision_stale": "This turn or plan revision is no longer current. Check the current task status before continuing.",
+    "plan_confirmation_required": "Check the current plan status and complete any required confirmation before continuing.",
+    "plan_step_reexecution_required": "This revision may repeat a write. Confirm which executed steps to keep or run again before revising the plan.",
+    "continuation_status_unknown": "Verify the status of the previous operation before running a revised plan.",
     "preview_expired": "The preview expired. Generate it again.",
     "reference_invalid": "A reference is no longer valid. Select it again and retry.",
     "role_restricted": "This item does not allow that operation.",

@@ -33,6 +33,7 @@
         <a href="#film">{{navFilm}}</a>
         <a href="#install">{{navInstall}}</a>
         <a href="#community">{{navCommunity}}</a>
+        <a class="nav-guides" href="{{guidesHref}}">{{navGuides}}</a>
       </div>
       <div class="slot">
         <div class="languages" role="group" aria-label="{{language}}">
@@ -48,7 +49,7 @@
   <main id="main">
     <div class="opening">
       <div class="hero-light" aria-hidden="true"><canvas></canvas></div>
-      <div class="hero-backdrop" aria-hidden="true"><img src="{{siteRoot}}poster.jpg" alt="" width="1672" height="941" fetchpriority="high"></div>
+      <div class="hero-backdrop" aria-hidden="true"><img src="{{siteRoot}}poster.jpg" alt="" width="2720" height="1530" fetchpriority="high"></div>
       <section class="shell hero" aria-labelledby="headline">
         <a class="eyebrow" href="{{releaseHref}}"{{releaseBadgeHidden}}><svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M8 1.2 9.5 6.5 14.8 8 9.5 9.5 8 14.8 6.5 9.5 1.2 8 6.5 6.5Z"/></svg>{{releaseBadge}}</a>
         <h1 id="headline">OpenDirector</h1>
@@ -70,7 +71,15 @@
         <ul class="hero-meta">
           <li>{{localFirst}}</li>
           <li>{{openSource}}</li>
-          <li>{{ownModels}}</li>
+          <li class="hero-models">
+            <div class="hero-model-options">
+              <span>{{selfHostedModels}}</span>
+              <div>
+                <span>{{cloudModels}}</span>
+                <ul class="hero-cloud-models" role="list">{{cloudVideoModels}}</ul>
+              </div>
+            </div>
+          </li>
         </ul>
       </section>
       <figure class="shell preview">
@@ -102,14 +111,7 @@
       </figure>
     </section>
 
-    <section class="shell section" id="workflow" aria-labelledby="workflow-heading">
-      <div class="section-head" data-reveal>
-        <p class="label">{{workflowEyebrow}}</p>
-        <h2 id="workflow-heading">{{workflowTitle}}</h2>
-        <p>{{workflowIntro}}</p>
-      </div>
-      <ol class="steps" data-reveal>{{steps}}</ol>
-    </section>
+    <p class="shell workflow-intro" id="workflow">{{workflowIntro}}</p>
 
     <section class="shell section" id="features" aria-labelledby="features-heading">
       <div class="section-head" data-reveal>
@@ -118,6 +120,7 @@
         <p>{{featuresIntro}}</p>
       </div>
       <div class="bento" data-reveal>{{features}}</div>
+      <div class="guide-actions">{{guideLinks}}</div>
     </section>
 
     <section class="studio-band" id="motion-studio" aria-labelledby="motion-heading">
@@ -203,9 +206,10 @@
           <h3>{{pipTitle}}</h3>
           <p>{{pipBody}}</p>
           <div class="install-snippet">
-            <code>{{pipCommands}}</code>
+            <code>{{pipCommand}}</code>
             <button type="button" data-copy aria-live="polite">{{copy}}</button>
           </div>
+          <p>{{pipStart}} <code>opendirector serve</code></p>
         </article>
         <article class="method">
           <h3>{{dshTitle}}</h3>
@@ -258,7 +262,7 @@
               <span class="star-text"><strong>{{starTitle}}</strong><span>{{starBody}}</span></span>
             </a>
             <figure class="wechat">
-              <img src="{{siteRoot}}community-wechat.png" alt="" width="938" height="1290" loading="lazy">
+              <img src="{{siteRoot}}community-wechat.png" alt="" width="720" height="1140" loading="lazy">
               <figcaption><strong>{{wechatTitle}}</strong>{{wechatBody}}</figcaption>
             </figure>
           </div>

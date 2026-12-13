@@ -14,10 +14,12 @@ const locales = [
     lang: "en-US",
     url: new URL("en/", entryUrl).href,
     canonical: new URL("en/", canonicalRoot).href,
-    title: "OpenDirector — Open-source AI Video Editor",
-    tagline: /from idea to final cut/i,
-    description: /open-source AI video editor/i,
-    intro: /canvas.*timeline/i,
+    title: "OpenDirector — Open-Source AI Video Harness & Editor",
+    tagline: /create videos with your AI agent/i,
+    description: /local-first, open-source AI video harness for multimodal creation/i,
+    intro: /local-first.*video harness.*multimodal creation.*canvas.*timeline/i,
+    workflowIntro: "Share a project with your agent. Ask the agent to generate assets. You can then edit them on the canvas or timeline.",
+    agentAccess: /any local agent with shell access.*opendirector CLI/i,
     leak: /[\u3400-\u9fff]/,
     downloadLabel: "Download OpenDirector",
     guide: "installation.md",
@@ -30,10 +32,12 @@ const locales = [
     lang: "zh-CN",
     url: new URL("zh-cn/", entryUrl).href,
     canonical: new URL("zh-cn/", canonicalRoot).href,
-    title: "OpenDirector — 开源 AI 视频创作与剪辑工具",
-    tagline: /把创意做成影片/,
-    description: /开源.*AI.*视频/,
-    intro: /画布.*时间线/,
+    title: "OpenDirector — 开源 AI 视频创作工作台与剪辑工具",
+    tagline: /和 Agent 一起创作视频/,
+    description: /本地优先.*开源.*AI.*多模态创作工具.*Video Harness/,
+    intro: /本地优先.*多模态创作工具.*Video Harness.*画布.*时间线/,
+    workflowIntro: "和 Agent 共用一个工程。让 Agent 生成素材后，你可以在画布和时间线上继续编辑。",
+    agentAccess: /任何能运行本机命令的 Agent.*opendirector CLI/,
     leak: englishOnlyPhrases(),
     downloadLabel: "下载 OpenDirector",
     guide: "installation.zh-CN.md",
@@ -99,13 +103,13 @@ async function assertPageLanguage(page, locale, expectedUrl = locale.url) {
   assert.match(await page.locator(".hero .tagline").innerText(), locale.tagline);
 }
 
-async function assertPageMetadata(page, canonical) {
+async function assertPageMetadata(page, canonical, expectedAlternates = alternateUrls) {
   assert.equal(await page.locator('head link[rel="canonical"]').getAttribute("href"), canonical);
   const alternates = await page.locator('head link[rel="alternate"][hreflang]').evaluateAll(links =>
     links.map(link => [link.hreflang, link.getAttribute("href")]),
   );
-  assert.equal(alternates.length, Object.keys(alternateUrls).length);
-  assert.deepEqual(Object.fromEntries(alternates), alternateUrls);
+  assert.equal(alternates.length, Object.keys(expectedAlternates).length);
+  assert.deepEqual(Object.fromEntries(alternates), expectedAlternates);
 }
 
 function languageLink(page, locale) {
@@ -185,6 +189,10 @@ try {
     await assertPageLanguage(staticPage, locale);
     assert.equal(await staticPage.locator("h1").innerText(), "OpenDirector");
     assert.match(await staticPage.locator(".hero .intro").innerText(), locale.intro);
+    assert.equal(await staticPage.locator("p#workflow").innerText(), locale.workflowIntro);
+    const featuresText = await staticPage.locator("#features").innerText();
+    assert.match(featuresText, /creative harness/i);
+    assert.match(featuresText, locale.agentAccess);
     const bodyText = await staticPage.evaluate(() => {
       const clone = document.body.cloneNode(true);
       for (const node of clone.querySelectorAll(".languages")) node.remove();
@@ -208,12 +216,14 @@ try {
     for (const target of ["download", ...sectionIds]) {
       assert.equal(await staticPage.locator(`#${target}`).count(), 1, target);
     }
+    assert.ok(await staticPage.getByRole("navigation", { name: messages[locale.lang].navigation, exact: true })
+      .getByRole("link", { name: locale === english ? "Guides" : "指南", exact: true }).isVisible());
     assert.equal(await staticPage.locator('.preview a[href="#film"]').count(), 1);
     assert.equal(await staticPage.locator(`.hero-cta > a[href="${repository}"]`).count(), 1);
-    assert.equal(await staticPage.locator(".step").count(), 4);
+    assert.equal(await staticPage.locator("#workflow-heading, .steps").count(), 0);
     assert.equal(await staticPage.locator(".card").count(), 8);
-    assert.equal(await staticPage.locator(".news-card").count(), 3);
-    assert.equal(await staticPage.locator(".doc-list a").count(), 6);
+    assert.equal(await staticPage.locator(".news-card").count(), messages[locale.lang].news.length);
+    assert.equal(await staticPage.locator(".doc-list a").count(), messages[locale.lang].docs.length);
     const documents = await staticPage.locator(".doc-list a").evaluateAll(links => links.map(link => ({
       href: link.getAttribute("href"),
       hreflang: link.getAttribute("hreflang"),
@@ -232,7 +242,9 @@ try {
       await staticPage.locator('.install a[href*="/plugins/deepseek-harness/"]').getAttribute("href"),
       `${repository}/blob/main/plugins/deepseek-harness/README${locale.lang === "zh-CN" ? ".zh-CN" : ""}.md`,
     );
-    assert.match(await staticPage.locator(".install .method").nth(1).locator("code").innerText(), /python -m pip install opendirector/);
+    const pipMethod = staticPage.locator(".install .method").nth(1);
+    assert.equal(await pipMethod.locator(".install-snippet code").innerText(), "pip install opendirector");
+    assert.equal(await pipMethod.locator("p code").innerText(), "opendirector serve");
     const guideImage = staticPage.locator(".install .guide-preview img");
     assert.equal(await guideImage.evaluate(image => image.naturalWidth), 1600);
     assert.equal(await staticPage.locator(".install .guide-preview").isVisible(), false);
@@ -244,7 +256,8 @@ try {
     for (const card of await staticPage.locator(".news-card").all()) {
       assert.match(await card.getAttribute("href"), /^https:\/\/github\.com\/ThinkFlowLab\/OpenDirector\/releases\/tag\/v\d+\.\d+\.\d+$/);
     }
-    assert.equal(await staticPage.locator(".hero-backdrop img").evaluate(image => image.naturalWidth), 1672);
+    const heroPosterSize = await staticPage.locator(".hero-backdrop img").evaluate(image => [image.naturalWidth, image.naturalHeight]);
+    assert.deepEqual(heroPosterSize, [2720, 1530]);
     assert.equal(await staticPage.locator(".film-player video").evaluate(video => video.src), filmUrl);
     assert.equal(await staticPage.locator(".studio-video video").evaluate(video => video.src), motionUrl);
     assert.equal(await staticPage.locator(".promo-video video").evaluate(video => video.src), promoUrl);
@@ -289,7 +302,63 @@ try {
     }
     return Array.from(document.getElementsByTagNameNS(namespace, "loc"), element => element.textContent);
   }, await sitemap.text());
-  assert.deepEqual(listedUrls.sort(), locales.map(locale => locale.canonical).sort());
+  const guideCases = [
+    { slug: "creative-harness", english: /make an ai short film/i, chinese: /制作 AI 短片/, video: true },
+    { slug: "local-minimax-h3", english: /run minimax h3 lite locally on windows/i, chinese: /在 Windows 上本地运行/, video: false },
+  ];
+  const expectedUrls = locales.map(locale => locale.canonical);
+  const guideAlternates = path => ({
+    en: new URL(path, english.canonical).href,
+    "zh-CN": new URL(path, chinese.canonical).href,
+    "x-default": new URL(path, english.canonical).href,
+  });
+  await staticPage.setViewportSize({ width: 390, height: 844 });
+  for (const locale of locales) {
+    const other = locale === english ? chinese : english;
+    const indexUrl = new URL("guides/", locale.url).href;
+    const indexCanonical = new URL("guides/", locale.canonical).href;
+    const navLabel = locale === english ? "Guides" : "指南";
+    expectedUrls.push(indexCanonical);
+
+    await staticPage.goto(locale.url);
+    await staticPage.getByRole("navigation", { name: messages[locale.lang].navigation, exact: true })
+      .getByRole("link", { name: navLabel, exact: true }).click();
+    assert.equal(staticPage.url(), indexUrl);
+    assert.equal(await staticPage.locator("html").getAttribute("lang"), locale.lang);
+    assert.equal(await staticPage.locator("h1").innerText(), navLabel);
+    assert.equal(await staticPage.getByRole("main").getByRole("link").count(), guideCases.length);
+    await assertPageMetadata(staticPage, indexCanonical, guideAlternates("guides/"));
+    await languageLink(staticPage, other).click();
+    assert.equal(staticPage.url(), new URL("guides/", other.url).href);
+    assert.equal(await staticPage.locator("html").getAttribute("lang"), other.lang);
+
+    for (const guide of guideCases) {
+      const path = `guides/${guide.slug}/`;
+      const url = new URL(path, locale.url).href;
+      const canonical = new URL(path, locale.canonical).href;
+      expectedUrls.push(canonical);
+      await staticPage.goto(indexUrl);
+      await staticPage.getByRole("main").locator(`a[href="./${guide.slug}/"]`).click();
+      assert.equal(staticPage.url(), url);
+      assert.equal(await staticPage.locator("html").getAttribute("lang"), locale.lang);
+      assert.match(await staticPage.locator("h1").innerText(), locale === english ? guide.english : guide.chinese);
+      assert.match(await staticPage.title(), /OpenDirector by ThinkFlowLab$/);
+      await assertPageMetadata(staticPage, canonical, guideAlternates(path));
+      assert.equal(await staticPage.locator("main section").count(), 3);
+      assert.equal(await staticPage.getByRole("main").getByRole("link", { name: locale.downloadLabel, exact: true })
+        .evaluate(link => link.href), new URL("#download", locale.url).href);
+      if (guide.video) {
+        assert.equal(await staticPage.locator("main video").evaluate(video => video.src), filmUrl);
+      }
+      assert.ok(await staticPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await languageLink(staticPage, other).click();
+      assert.equal(staticPage.url(), new URL(path, other.url).href);
+      assert.equal(await staticPage.locator("html").getAttribute("lang"), other.lang);
+      await staticPage.getByRole("link", { name: locale === english ? "全部指南" : "All guides", exact: true }).click();
+      assert.equal(staticPage.url(), new URL("guides/", other.url).href);
+    }
+  }
+  assert.deepEqual(listedUrls.sort(), expectedUrls.sort());
   await staticPage.close();
 
   const routingCases = [
@@ -385,6 +454,29 @@ try {
   }
 
   for (const locale of locales) {
+    const narrow = await browser.newPage({ viewport: { width: 320, height: 780 }, reducedMotion: "reduce" });
+    await narrow.goto(locale.url);
+    const top = narrow.locator("header.top");
+    const topGuides = top.getByRole("link", { name: locale === english ? "Guides" : "指南", exact: true });
+    const fitsHeader = () => top.evaluate(header => {
+      const { left, right } = header.getBoundingClientRect();
+      return [...header.querySelectorAll(".brand, .nav-guides, .languages, .scroll-actions")]
+        .filter(element => getComputedStyle(element).visibility === "visible" && element.getClientRects().length)
+        .every(element => {
+          const bounds = element.getBoundingClientRect();
+          return bounds.left >= left - 1 && bounds.right <= right + 1;
+        });
+    });
+    assert.ok(await topGuides.isVisible());
+    assert.ok(await fitsHeader(), `${locale.lang} initial navigation fits a 320px viewport`);
+    await narrow.evaluate(() => window.scrollTo(0, 850));
+    await narrow.locator("header.top.is-scrolled").waitFor();
+    assert.ok(await topGuides.isVisible());
+    assert.ok(await fitsHeader(), `${locale.lang} compact navigation fits a 320px viewport`);
+    await topGuides.click();
+    assert.equal(narrow.url(), new URL("guides/", locale.url).href);
+    await narrow.close();
+
     for (const viewport of [...viewports, { width: 2560, height: 1323 }]) {
       const page = await browser.newPage({ viewport, reducedMotion: "reduce" });
       await page.goto(locale.url);
