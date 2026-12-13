@@ -202,12 +202,6 @@ class LocalProjects:
         db.execute("INSERT INTO sessions(id,project_id,expires,path) VALUES (?,?,?,?)",
                    (self.agent_session_key(session), str(project_id), now + self.LEASE_SECONDS, str(path)))
 
-    def renew_agent_session(self, session: str) -> bool:
-        with self.transaction() as db:
-            now = time.time()
-            return bool(db.execute("UPDATE sessions SET expires=? WHERE id=? AND expires>?",
-                                   (now + self.LEASE_SECONDS, self.agent_session_key(session), now)).rowcount)
-
     def require_live_agent_session(self, db, project_id, session: str) -> None:
         existing = self.active_agent_session(db, project_id)
         if existing is None or existing["id"] != self.agent_session_key(session):
