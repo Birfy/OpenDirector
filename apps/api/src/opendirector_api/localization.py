@@ -21,6 +21,7 @@ from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 from opendirector.domain.providers.local_models import ERRORS as LOCAL_MODEL_ERRORS
 
 ENGLISH_BY_CODE = {
+    "canvas_position_space_required": "Specify canvas or parent positionSpace when creating an item inside a group.",
     "h3_timeline_guides_single_model": "Configure native timeline guides for one FastH3 model at a time.",
     "h3_timeline_guides_mixed": "Use either generated-video guides or standalone keyframes for this segment.",
     "h3_timeline_guides_unsupported": "This deployment or video mode does not support H3 segment timeline guides.",
