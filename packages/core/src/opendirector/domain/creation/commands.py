@@ -268,6 +268,24 @@ class CanvasApplyEdit(Contract):
     editorId: UUID = Field(description='Editable document ID.')
 
 
+class GroupConfigureAssembly(Contract):
+    groupId: UUID = Field(description='Canvas group receiving the assembly configuration.')
+    assembly: GroupAssembly | None = Field(description='Saved assembly recipe, or null to remove it. Edits keep confirmed guide requirements and step identities.', examples=[{
+        'timelineItemId': '00000000-0000-0000-0000-000000000001',
+        'outputItemId': '00000000-0000-0000-0000-000000000002',
+        'clips': [{'itemId': '00000000-0000-0000-0000-000000000003', 'inFrame': 18, 'outFrame': 118,
+                   'reverse': True, 'frameLimit': 118}],
+    }])
+
+
+class GroupAssemble(Contract):
+    groupId: UUID = Field(description='Canvas group with a saved assembly recipe. Include the timeline node, its editor document, and any existing output node in expectedVersions.')
+    jobIds: tuple[UUID, ...] = Field(min_length=1, max_length=50, description='Completed jobs selected for this run.')
+
+    @model_validator(mode='after')
+    def unique_jobs(self):
+        unique(self.jobIds, 'workflow job IDs')
+        return self
 class PipelineStart(Contract):
     scope: PipelineScope = Field(description='Target canvas scope to compile and execute.')
     cachePolicy: PipelineCachePolicy = Field(default='reuse', description='Cache reuse strategy for unchanged nodes.')
@@ -480,6 +498,8 @@ class CommandBase(Contract):
                 required.append(('canvas_item', payload.outputId))
         elif self.type in {'canvas.update', 'canvas.hide', 'canvas.materialize', 'canvas.applyEdit', 'canvas.configure', 'canvas.attachEditor', 'canvas.detachEditor', 'canvas.applyVersion'}:
             required = [('canvas_item', payload.itemId)]
+        elif self.type in {'group.configureAssembly', 'group.assemble'}:
+            required = [('canvas_item', payload.groupId)]
         elif self.type == 'canvas.exportVersion':
             required = [('canvas_item', payload.itemId), ('asset', payload.asset.assetId)]
         elif self.type == 'canvas.move':
@@ -551,6 +571,8 @@ _COMMANDS = (
     ('CanvasPublishMediaCommand', 'canvas.publishMedia', CanvasPublishMedia, 'Publish edited media outputs with their editor snapshot.'),
     ('TimelineCreateCommand', 'timeline.create', TimelineCreate, 'Create an editable timeline and its visible canvas node in one command.'),
     ('TimelinePublishRenderCommand', 'timeline.publishRender', TimelinePublishRender, 'Publish a rendered timeline result.'),
+    ('GroupConfigureAssemblyCommand', 'group.configureAssembly', GroupConfigureAssembly, 'Save a canvas assembly plan for adopted segments and their timeline.'),
+    ('GroupAssembleCommand', 'group.assemble', GroupAssemble, 'Assemble and publish the completed jobs from a canvas group.'),
     ('PipelineStartCommand', 'pipeline.start', PipelineStart, 'Compile and start a durable concurrent Pipeline execution in the background.'),
     ('PipelinePauseCommand', 'pipeline.pause', PipelineControl, 'Pause an active Pipeline execution after its in-flight steps finish.'),
     ('PipelineResumeCommand', 'pipeline.resume', PipelineControl, 'Resume a paused Pipeline execution.'),

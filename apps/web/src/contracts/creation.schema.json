@@ -5178,6 +5178,8 @@
                 "generationSpec.restore": "#/$defs/SpecRestoreCommand",
                 "generationSpec.setPrompt": "#/$defs/SpecPromptCommand",
                 "generationSpec.update": "#/$defs/SpecUpdateCommand",
+                "group.assemble": "#/$defs/GroupAssembleCommand",
+                "group.configureAssembly": "#/$defs/GroupConfigureAssemblyCommand",
                 "group.publishRun": "#/$defs/GroupPublishRunCommand",
                 "group.saveRunPlan": "#/$defs/GroupSavePlanCommand",
                 "history.redo": "#/$defs/HistoryRedoCommand",
@@ -5278,6 +5280,12 @@
               },
               {
                 "$ref": "#/$defs/TimelinePublishRenderCommand"
+              },
+              {
+                "$ref": "#/$defs/GroupConfigureAssemblyCommand"
+              },
+              {
+                "$ref": "#/$defs/GroupAssembleCommand"
               },
               {
                 "$ref": "#/$defs/PipelineStartCommand"
@@ -7172,6 +7180,93 @@
         "title": "GenerationSubmitCommand",
         "type": "object"
       },
+      "GroupAssemble": {
+        "additionalProperties": false,
+        "properties": {
+          "groupId": {
+            "description": "Canvas group with a saved assembly recipe. Include the timeline node, its editor document, and any existing output node in expectedVersions.",
+            "format": "uuid",
+            "title": "Groupid",
+            "type": "string"
+          },
+          "jobIds": {
+            "description": "Completed jobs selected for this run.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Jobids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groupId",
+          "jobIds"
+        ],
+        "title": "GroupAssemble",
+        "type": "object"
+      },
+      "GroupAssembleCommand": {
+        "additionalProperties": false,
+        "description": "Assemble and publish the completed jobs from a canvas group.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "group.assemble",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/GroupAssemble",
+            "description": "Assemble and publish the completed jobs from a canvas group."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "GroupAssembleCommand",
+        "type": "object"
+      },
       "GroupAssembly": {
         "additionalProperties": false,
         "properties": {
@@ -7460,6 +7555,108 @@
           "kind"
         ],
         "title": "GroupCanvasItem",
+        "type": "object"
+      },
+      "GroupConfigureAssembly": {
+        "additionalProperties": false,
+        "properties": {
+          "groupId": {
+            "description": "Canvas group receiving the assembly configuration.",
+            "format": "uuid",
+            "title": "Groupid",
+            "type": "string"
+          },
+          "assembly": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GroupAssembly"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Saved assembly recipe, or null to remove it. Edits keep confirmed guide requirements and step identities.",
+            "examples": [
+              {
+                "clips": [
+                  {
+                    "frameLimit": 118,
+                    "inFrame": 18,
+                    "itemId": "00000000-0000-0000-0000-000000000003",
+                    "outFrame": 118,
+                    "reverse": true
+                  }
+                ],
+                "outputItemId": "00000000-0000-0000-0000-000000000002",
+                "timelineItemId": "00000000-0000-0000-0000-000000000001"
+              }
+            ]
+          }
+        },
+        "required": [
+          "groupId",
+          "assembly"
+        ],
+        "title": "GroupConfigureAssembly",
+        "type": "object"
+      },
+      "GroupConfigureAssemblyCommand": {
+        "additionalProperties": false,
+        "description": "Save a canvas assembly plan for adopted segments and their timeline.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "group.configureAssembly",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/GroupConfigureAssembly",
+            "description": "Save a canvas assembly plan for adopted segments and their timeline."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "GroupConfigureAssemblyCommand",
         "type": "object"
       },
       "GroupPipelineScope": {
@@ -20474,6 +20671,8 @@
             "generationSpec.restore": "#/$defs/SpecRestoreCommand",
             "generationSpec.setPrompt": "#/$defs/SpecPromptCommand",
             "generationSpec.update": "#/$defs/SpecUpdateCommand",
+            "group.assemble": "#/$defs/GroupAssembleCommand",
+            "group.configureAssembly": "#/$defs/GroupConfigureAssemblyCommand",
             "group.publishRun": "#/$defs/GroupPublishRunCommand",
             "group.saveRunPlan": "#/$defs/GroupSavePlanCommand",
             "history.redo": "#/$defs/HistoryRedoCommand",
@@ -20574,6 +20773,12 @@
           },
           {
             "$ref": "#/$defs/TimelinePublishRenderCommand"
+          },
+          {
+            "$ref": "#/$defs/GroupConfigureAssemblyCommand"
+          },
+          {
+            "$ref": "#/$defs/GroupAssembleCommand"
           },
           {
             "$ref": "#/$defs/PipelineStartCommand"
@@ -26164,6 +26369,8 @@
                 "generationSpec.restore": "#/$defs/SpecRestoreCommand",
                 "generationSpec.setPrompt": "#/$defs/SpecPromptCommand",
                 "generationSpec.update": "#/$defs/SpecUpdateCommand",
+                "group.assemble": "#/$defs/GroupAssembleCommand",
+                "group.configureAssembly": "#/$defs/GroupConfigureAssemblyCommand",
                 "group.publishRun": "#/$defs/GroupPublishRunCommand",
                 "group.saveRunPlan": "#/$defs/GroupSavePlanCommand",
                 "history.redo": "#/$defs/HistoryRedoCommand",
@@ -26264,6 +26471,12 @@
               },
               {
                 "$ref": "#/$defs/TimelinePublishRenderCommand"
+              },
+              {
+                "$ref": "#/$defs/GroupConfigureAssemblyCommand"
+              },
+              {
+                "$ref": "#/$defs/GroupAssembleCommand"
               },
               {
                 "$ref": "#/$defs/PipelineStartCommand"
@@ -28228,6 +28441,95 @@
         "title": "GenerationSubmitCommand",
         "type": "object"
       },
+      "GroupAssemble": {
+        "additionalProperties": false,
+        "properties": {
+          "groupId": {
+            "description": "Canvas group with a saved assembly recipe. Include the timeline node, its editor document, and any existing output node in expectedVersions.",
+            "format": "uuid",
+            "title": "Groupid",
+            "type": "string"
+          },
+          "jobIds": {
+            "description": "Completed jobs selected for this run.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Jobids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groupId",
+          "jobIds"
+        ],
+        "title": "GroupAssemble",
+        "type": "object"
+      },
+      "GroupAssembleCommand": {
+        "additionalProperties": false,
+        "description": "Assemble and publish the completed jobs from a canvas group.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "group.assemble",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/GroupAssemble",
+            "description": "Assemble and publish the completed jobs from a canvas group."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "GroupAssembleCommand",
+        "type": "object"
+      },
       "GroupAssembly": {
         "additionalProperties": false,
         "properties": {
@@ -28527,6 +28829,110 @@
           "binding"
         ],
         "title": "GroupCanvasItem",
+        "type": "object"
+      },
+      "GroupConfigureAssembly": {
+        "additionalProperties": false,
+        "properties": {
+          "groupId": {
+            "description": "Canvas group receiving the assembly configuration.",
+            "format": "uuid",
+            "title": "Groupid",
+            "type": "string"
+          },
+          "assembly": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GroupAssembly"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Saved assembly recipe, or null to remove it. Edits keep confirmed guide requirements and step identities.",
+            "examples": [
+              {
+                "clips": [
+                  {
+                    "frameLimit": 118,
+                    "inFrame": 18,
+                    "itemId": "00000000-0000-0000-0000-000000000003",
+                    "outFrame": 118,
+                    "reverse": true
+                  }
+                ],
+                "outputItemId": "00000000-0000-0000-0000-000000000002",
+                "timelineItemId": "00000000-0000-0000-0000-000000000001"
+              }
+            ]
+          }
+        },
+        "required": [
+          "groupId",
+          "assembly"
+        ],
+        "title": "GroupConfigureAssembly",
+        "type": "object"
+      },
+      "GroupConfigureAssemblyCommand": {
+        "additionalProperties": false,
+        "description": "Save a canvas assembly plan for adopted segments and their timeline.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "group.configureAssembly",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/GroupConfigureAssembly",
+            "description": "Save a canvas assembly plan for adopted segments and their timeline."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "GroupConfigureAssemblyCommand",
         "type": "object"
       },
       "GroupPipelineScope": {
@@ -42011,6 +42417,8 @@
             "generationSpec.restore": "#/$defs/SpecRestoreCommand",
             "generationSpec.setPrompt": "#/$defs/SpecPromptCommand",
             "generationSpec.update": "#/$defs/SpecUpdateCommand",
+            "group.assemble": "#/$defs/GroupAssembleCommand",
+            "group.configureAssembly": "#/$defs/GroupConfigureAssemblyCommand",
             "group.publishRun": "#/$defs/GroupPublishRunCommand",
             "group.saveRunPlan": "#/$defs/GroupSavePlanCommand",
             "history.redo": "#/$defs/HistoryRedoCommand",
@@ -42111,6 +42519,12 @@
           },
           {
             "$ref": "#/$defs/TimelinePublishRenderCommand"
+          },
+          {
+            "$ref": "#/$defs/GroupConfigureAssemblyCommand"
+          },
+          {
+            "$ref": "#/$defs/GroupAssembleCommand"
           },
           {
             "$ref": "#/$defs/PipelineStartCommand"
