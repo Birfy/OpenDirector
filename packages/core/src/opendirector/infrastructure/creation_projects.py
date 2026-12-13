@@ -244,6 +244,13 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
                 return False
             if still_active is not None and not still_active():
                 return False
+            # Recover an expired or swept lease only while no other turn took the
+            # project over; a replaced turn must not come back after its lease lapsed.
+            if self.local.agent_session_superseded(db, session):
+                return False
+            holder = self.local.active_agent_session(db, project_id, now=now)
+            if holder is not None and holder["id"] != key:
+                return False
             db.execute(
                 "INSERT INTO sessions(id,project_id,expires,path) VALUES (?,?,?,?) "
                 "ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,expires=excluded.expires,path=excluded.path",

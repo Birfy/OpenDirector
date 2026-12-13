@@ -3,6 +3,7 @@ import asyncio
 import json
 import threading
 import time
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID, uuid4, uuid5
 
@@ -220,14 +221,14 @@ def test_losing_the_agent_lease_stops_the_old_turn_and_rejects_its_finish(tmp_pa
     started, continued, renew_blocked, allow_renew = (
         threading.Event(), threading.Event(), threading.Event(), threading.Event())
     calls = {'n': 0}
-    original_renew = LocalProjects.renew_agent_session
+    original_renew = CreationProjects.renew_agent_turn_lease
     real_sleep = asyncio.sleep
 
-    def gated_renew(self, session):
+    def gated_renew(self, project_id, session, expected_path, *, still_active=None):
         if not renew_blocked.is_set():
             renew_blocked.set()
             allow_renew.wait(5)
-        return original_renew(self, session)
+        return original_renew(self, project_id, session, expected_path, still_active=still_active)
 
     async def sleep(delay, *args, **kwargs):
         if delay == LocalProjects.LEASE_SECONDS / 3:
@@ -245,7 +246,7 @@ def test_losing_the_agent_lease_stops_the_old_turn_and_rejects_its_finish(tmp_pa
         yield {'type': 'delta', 'text': '新轮'}
 
     _mock_runtime(monkeypatch, stream)
-    monkeypatch.setattr(LocalProjects, 'renew_agent_session', gated_renew)
+    monkeypatch.setattr(CreationProjects, 'renew_agent_turn_lease', gated_renew)
     monkeypatch.setattr(agent.asyncio, 'sleep', sleep)
     session = str(uuid4())
     headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
@@ -279,3 +280,228 @@ def test_losing_the_agent_lease_stops_the_old_turn_and_rejects_its_finish(tmp_pa
                            if item['id'] == str(uuid5(UUID(first_turn), 'assistant')))
         assert first_reply['status'] == 'streaming'
         assert '旧轮不应写回' not in (first_reply.get('text') or '')
+
+
+def _expire_agent_lease(store, project_id):
+    with store.transaction() as db:
+        row = store.active_agent_session(db, project_id)
+        assert row is not None
+        db.execute('UPDATE sessions SET expires=? WHERE id=?', (time.time() - 1, row['id']))
+
+
+def _agent_lease_rows(store):
+    with store.transaction() as db:
+        return [row['id'] for row in db.execute("SELECT id FROM sessions WHERE id LIKE 'agent:%'")]
+
+
+def test_renewal_errors_past_the_confirmed_lease_stop_the_old_turn(tmp_path, monkeypatch):
+    started, continued = threading.Event(), threading.Event()
+    lease = 0.9
+
+    def failing_renew(self, project_id, session, expected_path, *, still_active=None):
+        raise OSError('catalog unavailable')
+
+    async def stream(self, run):
+        started.set()
+        await asyncio.sleep(lease * 3)
+        continued.set()
+        yield {'type': 'delta', 'text': '过期后不应继续'}
+
+    _mock_runtime(monkeypatch, stream)
+    monkeypatch.setattr(CreationProjects, 'renew_agent_turn_lease', failing_renew)
+    monkeypatch.setattr(LocalProjects, 'LEASE_SECONDS', lease)
+    session = str(uuid4())
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+    project_id = str(uuid4())
+    store = LocalProjects(tmp_path)
+    with TestClient(create_app(store), headers=headers) as client:
+        path = _open_project(client, project_id)
+        conversation = client.get(path).json()['conversationId']
+        turn = str(uuid4())
+        began = time.monotonic()
+        response = client.post(path + '/turns', json={
+            'id': turn, 'runtime': 'default', 'conversationId': conversation, 'text': '开始'})
+        elapsed = time.monotonic() - began
+        assert response.status_code == 200, response.text
+        assert started.is_set()
+        assert not continued.is_set(), 'the old stream kept running past its last confirmed lease'
+        assert elapsed < lease * 2.5
+        reply = next(item for item in client.get(path).json()['messages']
+                     if item['id'] == str(uuid5(UUID(turn), 'assistant')))
+        assert reply['status'] == 'interrupted'
+        assert '过期后不应继续' not in (reply.get('text') or '')
+
+
+def test_renewal_that_does_not_answer_stops_the_old_turn_at_the_confirmed_lease(tmp_path, monkeypatch):
+    started, continued, release = threading.Event(), threading.Event(), threading.Event()
+    lease = 0.9
+    original_renew = CreationProjects.renew_agent_turn_lease
+
+    def hanging_renew(self, project_id, session, expected_path, *, still_active=None):
+        release.wait(10)
+        return original_renew(self, project_id, session, expected_path, still_active=still_active)
+
+    async def stream(self, run):
+        started.set()
+        await asyncio.sleep(lease * 3)
+        continued.set()
+        yield {'type': 'delta', 'text': '过期后不应继续'}
+
+    _mock_runtime(monkeypatch, stream)
+    monkeypatch.setattr(CreationProjects, 'renew_agent_turn_lease', hanging_renew)
+    monkeypatch.setattr(LocalProjects, 'LEASE_SECONDS', lease)
+    session = str(uuid4())
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+    project_id = str(uuid4())
+    store = LocalProjects(tmp_path)
+    try:
+        with TestClient(create_app(store), headers=headers) as client:
+            path = _open_project(client, project_id)
+            conversation = client.get(path).json()['conversationId']
+            turn = str(uuid4())
+            with ThreadPoolExecutor() as pool:
+                pending = pool.submit(client.post, path + '/turns', json={
+                    'id': turn, 'runtime': 'default', 'conversationId': conversation, 'text': '开始'})
+                assert started.wait(5)
+                deadline = time.monotonic() + lease * 2
+                interrupted = False
+                while time.monotonic() < deadline and not interrupted:
+                    reply = next((item for item in client.get(path).json()['messages']
+                                  if item['id'] == str(uuid5(UUID(turn), 'assistant'))), None)
+                    interrupted = reply is not None and reply['status'] == 'interrupted'
+                    if not interrupted:
+                        time.sleep(0.05)
+                stopped_before_answer = interrupted and not continued.is_set()
+                release.set()
+                assert pending.result(timeout=15).status_code == 200
+            assert stopped_before_answer, 'the old stream waited for a renewal past its confirmed lease'
+            reply = next(item for item in client.get(path).json()['messages']
+                         if item['id'] == str(uuid5(UUID(turn), 'assistant')))
+            assert reply['status'] == 'interrupted'
+    finally:
+        release.set()
+
+
+def test_transient_renewal_error_before_the_deadline_keeps_the_turn_running(tmp_path, monkeypatch):
+    lease = 1.2
+    original_renew = CreationProjects.renew_agent_turn_lease
+    failures = {'left': 1}
+
+    def flaky_renew(self, project_id, session, expected_path, *, still_active=None):
+        if failures['left']:
+            failures['left'] -= 1
+            raise OSError('catalog busy')
+        return original_renew(self, project_id, session, expected_path, still_active=still_active)
+
+    async def stream(self, run):
+        await asyncio.sleep(lease * 1.5)
+        yield {'type': 'delta', 'text': '继续完成'}
+
+    _mock_runtime(monkeypatch, stream)
+    monkeypatch.setattr(CreationProjects, 'renew_agent_turn_lease', flaky_renew)
+    monkeypatch.setattr(LocalProjects, 'LEASE_SECONDS', lease)
+    session = str(uuid4())
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+    project_id = str(uuid4())
+    store = LocalProjects(tmp_path)
+    with TestClient(create_app(store), headers=headers) as client:
+        path = _open_project(client, project_id)
+        conversation = client.get(path).json()['conversationId']
+        turn = str(uuid4())
+        response = client.post(path + '/turns', json={
+            'id': turn, 'runtime': 'default', 'conversationId': conversation, 'text': '开始'})
+        assert response.status_code == 200, response.text
+        assert failures['left'] == 0
+        reply = next(item for item in client.get(path).json()['messages']
+                     if item['id'] == str(uuid5(UUID(turn), 'assistant')))
+        assert reply['status'] == 'complete'
+        assert reply['text'] == '继续完成'
+
+
+def test_expired_lease_is_not_recovered_after_another_turn_took_over(tmp_path):
+    project_id = str(uuid4())
+    old, new = str(uuid4()), str(uuid4())
+    first, second = LocalProjects(tmp_path), LocalProjects(tmp_path)
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}
+    with TestClient(create_app(first), headers=headers) as client:
+        _open_project(client, project_id)
+    path = next(p for p in (tmp_path / 'projects').iterdir() if p.is_dir())
+    _start(first, project_id, path, old)
+    projects = CreationProjects(first)
+    # Nobody else claimed the project: the running turn may recover its own lease.
+    _expire_agent_lease(first, project_id)
+    assert projects.renew_agent_turn_lease(project_id, old, path) is True
+    assert _agent_lease_rows(first) == [first.agent_session_key(old)]
+
+    _expire_agent_lease(first, project_id)
+    _start(second, project_id, path, new)
+    assert projects.renew_agent_turn_lease(project_id, old, path) is False
+    assert _agent_lease_rows(first) == [first.agent_session_key(new)]
+
+    # The successor finished and released the project; the old turn still stays out.
+    second.release_agent_session(new)
+    assert projects.renew_agent_turn_lease(project_id, old, path) is False
+    assert _agent_lease_rows(first) == []
+
+
+
+def test_finish_after_lease_expiry_depends_on_whether_another_turn_took_over(tmp_path):
+    session = str(uuid4())
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+    project_id = str(uuid4())
+    store = LocalProjects(tmp_path)
+    with TestClient(create_app(store), headers=headers) as client:
+        _open_project(client, project_id)
+        project = UUID(project_id)
+        conversations = agent.Conversations(CreationProjects(store))
+        directory = None
+        turn, old = str(uuid4()), str(uuid4())
+        conversations.update(project, begin={
+            'id': turn, 'role': 'user', 'text': '本轮', 'runtime': 'default',
+        }, agent_session=old)
+        with store.transaction() as db:
+            directory = Path(db.execute('SELECT path FROM sessions WHERE id=?',
+                                        (store.agent_session_key(old),)).fetchone()['path'])
+        _expire_agent_lease(store, project_id)
+        done = conversations.update(project, finish={
+            'id': str(uuid5(UUID(turn), 'assistant')),
+            'role': 'assistant', 'text': '过期但无人接手', 'status': 'complete',
+            'runtime': 'default',
+        }, agent_session=old)
+        reply = next(item for item in done['messages']
+                     if item['id'] == str(uuid5(UUID(turn), 'assistant')))
+        assert reply['status'] == 'complete'
+
+        later, successor = str(uuid4()), str(uuid4())
+        _start(store, project_id, directory, successor)
+        store.release_agent_session(successor)
+        with pytest.raises(ProjectError) as error:
+            conversations.update(project, finish={
+                'id': str(uuid5(UUID(turn), 'assistant')),
+                'role': 'assistant', 'text': '被接手后写回', 'status': 'complete',
+                'runtime': 'default',
+            }, agent_session=old)
+        assert error.value.status == 409
+        saved = conversations.update(project)
+        reply = next(item for item in saved['messages']
+                     if item['id'] == str(uuid5(UUID(turn), 'assistant')))
+        assert '被接手后写回' not in (reply.get('text') or '')
+
+
+def test_refused_start_does_not_supersede_the_running_turn(tmp_path):
+    project_id = str(uuid4())
+    running, refused = str(uuid4()), str(uuid4())
+    first, second = LocalProjects(tmp_path), LocalProjects(tmp_path)
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}
+    with TestClient(create_app(first), headers=headers) as client:
+        _open_project(client, project_id)
+    path = next(p for p in (tmp_path / 'projects').iterdir() if p.is_dir())
+    _start(first, project_id, path, running)
+    with pytest.raises(ProjectError) as error:
+        _start(second, project_id, path, refused)
+    assert error.value.code == 'agent_turn_active'
+    with first.transaction() as db:
+        assert not first.agent_session_superseded(db, running)
+    # Its lease can still be recovered, and it still owns its finish.
+    _expire_agent_lease(first, project_id)
+    assert CreationProjects(first).renew_agent_turn_lease(project_id, running, path) is True

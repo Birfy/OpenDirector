@@ -1040,14 +1040,24 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         lost = asyncio.Event()
         stop_renewal = threading.Event()
         in_flight_renewal: asyncio.Task[bool] | None = None
+        # Monotonic time until which this turn's lease is confirmed. The lease is
+        # taken when the turn is admitted, shortly before this point.
+        confirmed_until = time.monotonic() + projects.local.LEASE_SECONDS
 
         async def renew_session() -> None:
-            """Keep the project writable while a turn outlives the lease it started under."""
-            nonlocal in_flight_renewal
+            """Keep the project writable while a turn outlives the lease it started under.
+
+            Renewal errors or a renewal that does not answer are retried only until
+            the last confirmed lease deadline; past it another process may already
+            have taken the project over, so the old stream is stopped there.
+            """
+            nonlocal in_flight_renewal, confirmed_until
             while not stop_renewal.is_set():
-                await asyncio.sleep(projects.local.LEASE_SECONDS / 3)
+                interval = projects.local.LEASE_SECONDS / 3
+                await asyncio.sleep(max(0.0, min(interval, confirmed_until - time.monotonic())))
                 if stop_renewal.is_set():
                     return
+                requested_at = time.monotonic()
                 try:
                     in_flight_renewal = asyncio.create_task(
                         asyncio.to_thread(
@@ -1058,15 +1068,28 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                             still_active=lambda: not stop_renewal.is_set(),
                         )
                     )
-                    if not await asyncio.shield(in_flight_renewal):
+                    await asyncio.wait({in_flight_renewal},
+                                       timeout=max(0.0, confirmed_until - time.monotonic()))
+                    if not in_flight_renewal.done():
+                        lost.set()
+                        await asyncio.shield(in_flight_renewal)
+                    if not in_flight_renewal.result():
                         lost.set()
                         return
+                    if lost.is_set() and time.monotonic() >= confirmed_until:
+                        # Confirmed only after the previous deadline had passed.
+                        return
+                    confirmed_until = requested_at + projects.local.LEASE_SECONDS
                 except asyncio.CancelledError:
                     raise
                 except Exception:
                     logger.exception(f'agent.session.renew.failed project_id={project_id}')
+                    if time.monotonic() >= confirmed_until:
+                        lost.set()
+                        return
                 finally:
-                    in_flight_renewal = None
+                    if in_flight_renewal is not None and in_flight_renewal.done():
+                        in_flight_renewal = None
 
         try:
             saved = plan['start']

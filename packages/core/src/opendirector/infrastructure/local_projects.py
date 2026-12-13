@@ -101,6 +101,9 @@ class LocalProjects:
                     path TEXT NOT NULL DEFAULT ''
                 );
                 CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project_id);
+                CREATE TABLE IF NOT EXISTS agent_turn_sessions (
+                    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, superseded INTEGER NOT NULL DEFAULT 0
+                );
             """)
             db.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
 
@@ -194,18 +197,34 @@ class LocalProjects:
         process cannot take the slot in between.
         """
         now = time.time()
+        key = self.agent_session_key(session)
         existing = self.active_agent_session(db, project_id, now=now)
         if existing is not None:
             if predecessor is None or existing["id"] != self.agent_session_key(predecessor):
                 raise ProjectError("当前工程已有回复正在执行。", 409, code="agent_turn_active")
             db.execute("DELETE FROM sessions WHERE id=?", (existing["id"],))
         db.execute("INSERT INTO sessions(id,project_id,expires,path) VALUES (?,?,?,?)",
-                   (self.agent_session_key(session), str(project_id), now + self.LEASE_SECONDS, str(path)))
+                   (key, str(project_id), now + self.LEASE_SECONDS, str(path)))
+        # Remember every admitted turn so a later lease recovery can tell an
+        # expired-but-unclaimed turn from one that another turn replaced.
+        db.execute("UPDATE agent_turn_sessions SET superseded=1 WHERE project_id=? AND id != ?",
+                   (str(project_id), key))
+        db.execute("INSERT OR IGNORE INTO agent_turn_sessions(id,project_id) VALUES (?,?)",
+                   (key, str(project_id)))
+
+    def agent_session_superseded(self, db, session: str) -> bool:
+        return db.execute("SELECT 1 FROM agent_turn_sessions WHERE id=? AND superseded=1",
+                          (self.agent_session_key(session),)).fetchone() is not None
 
     def require_live_agent_session(self, db, project_id, session: str) -> None:
+        key = self.agent_session_key(session)
         existing = self.active_agent_session(db, project_id)
-        if existing is None or existing["id"] != self.agent_session_key(session):
-            raise ProjectError("本轮已失去项目执行权，结果未写入。", 409, code="agent_turn_superseded")
+        if existing is not None and existing["id"] == key:
+            return
+        # An expired lease that no other turn claimed still belongs to this turn.
+        if existing is None and not self.agent_session_superseded(db, session):
+            return
+        raise ProjectError("本轮已失去项目执行权，结果未写入。", 409, code="agent_turn_superseded")
 
     def release_agent_session(self, session: str):
         self.release(self.agent_session_key(session))
