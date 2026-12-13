@@ -561,3 +561,24 @@ def test_trace_summary_keeps_text_after_an_embedded_image_uri():
     assert summarize_traced_payload('a data:image/png;base64,' + wrapped + '\nnext line') == 'a ' + placeholder + '\nnext line'
     assert summarize_traced_payload('data:image/png;base64,' + wrapped) == {
         'mime': 'image/png', 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+
+
+def test_trace_summary_stops_after_a_padded_data_uri():
+    import base64
+    import hashlib
+
+    from opendirector.agent.model_gateway import summarize_traced_payload
+
+    identifier = 'assistantResponseIdentifier' + 'abcdefghij' * 4
+    assert len(identifier) >= 40
+    for size in (300, 301, 302):  # padding lengths 0, 2 and 1 are covered by the padded cases
+        raw = b'\x89PNG' + b'x' * size
+        encoded = base64.b64encode(raw).decode()
+        placeholder = f'data:image/png;base64,{{bytes={len(raw)},sha256={hashlib.sha256(raw).hexdigest()}}}'
+        uri = 'data:image/png;base64,' + encoded
+        if encoded.endswith('='):
+            assert summarize_traced_payload(uri + '\n' + identifier) == placeholder + '\n' + identifier
+            wrapped = '\n'.join(encoded[index:index + 76] for index in range(0, len(encoded), 76))
+            assert wrapped.split('\n')[-1].endswith('=')
+            assert summarize_traced_payload('see ' + 'data:image/png;base64,' + wrapped + '\n' + identifier + '\nend') \
+                == 'see ' + placeholder + '\n' + identifier + '\nend'

@@ -41,6 +41,9 @@ def _data_uri_summary(mime: str, encoded: str) -> dict[str, object]:
 def _data_uri_end(text: str, start: int) -> int:
     end = _BASE64_RUN.match(text, start).end()
     while True:
+        # Padding ends the encoded data, so the next line is never its continuation.
+        if text[start:end].endswith("="):
+            return end
         line = _WRAPPED_BASE64_LINE.match(text, end)
         if line is None:
             return end
