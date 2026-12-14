@@ -176,6 +176,45 @@ try {
     assert.equal(await page.locator(".cw-local-card").count(), 4);
     assert.deepEqual(await dialog.boundingBox(), bounds);
     const cards = page.locator(".cw-local-card");
+    const filter = page.getByRole("checkbox", {
+      name: zh ? "支持加速 LoRA" : "Supports LoRA acceleration",
+    });
+    const turbo = dialog.getByRole("switch", { name: zh ? "加速 LoRA" : "Turbo LoRA" });
+    if (zh) {
+      const reload = page.locator(".cw-library-reload");
+      await fetch(base + "/api/local-model-test/adapter/false", { method: "POST", headers });
+      await reload.click();
+      await dialog.locator('.cw-lora input:disabled').waitFor();
+      await filter.check();
+      await cards.getByRole("button", { name: "部署模型", exact: true }).click();
+      const submitted = page.waitForRequest(r => r.url().endsWith("/moss-image-sft/actions"));
+      await dialog.getByRole("button", {name:"下载并启动",exact:true}).click();
+      assert.equal((await submitted).postDataJSON().accelerated, undefined);
+      await dialog.getByRole("button", {name:"完成",exact:true}).click();
+      await cards.getByRole("button", {name:"停止模型",exact:true}).click();
+      await cards.getByRole("button", {name:"启动模型",exact:true}).waitFor();
+      await fetch(base + "/api/local-model-test/adapter/true", { method: "POST", headers });
+      await reload.click();
+      await dialog.locator('.cw-lora input:enabled').waitFor();
+      assert.ok(await turbo.isChecked());
+      const state = await fetch(base + "/api/local-models", { headers }).then(r => r.json());
+      const id = state.deployments.find(d => d.recipeId === "moss-image-sft").id;
+      assert.ok((await fetch(base + "/api/local-models/" + id, {method:"DELETE",headers})).ok);
+      await reload.click();
+      await cards.getByRole("button", {name:"部署模型",exact:true}).waitFor();
+      await filter.uncheck();
+    }
+    assert.ok(await turbo.isChecked());
+    await filter.check();
+    assert.equal(await cards.count(), 1);
+    assert.match(await cards.innerText(), /MOSS-Image-SFT/);
+    await turbo.uncheck();
+    await cards.getByRole("button", { name: zh ? "部署模型" : "Set up model", exact: true }).click();
+    assert.ok(!(await turbo.isChecked()));
+    await turbo.check();
+    await dialog.locator(".cw-local-back").click();
+    assert.ok(await turbo.isChecked());
+    await filter.uncheck();
     const first = await cards.first().boundingBox();
     const last = await cards.last().boundingBox();
     assert.equal(first.y, last.y);

@@ -26,8 +26,24 @@ for model in load_catalog()['models']:
         snapshot = backend.cache / ('models--' + model['modelId'].replace('/', '--')) / 'snapshots' / model['revision']
         snapshot.mkdir(parents=True)
         (snapshot / 'weights').write_bytes(b'fixture')
+    if model.get('optionalAdapter'):
+        adapter = model['optionalAdapter']
+        path = backend.root / 'adapters' / model['id'] / adapter['file']
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('wb') as file:
+            file.truncate(adapter['bytes'])
 app = create_app(LocalProjects(root), local_inference_backend=backend)
 original_engines = app.state.local_engines.engines
+
+
+@app.post('/api/local-model-test/adapter/{installed}')
+async def adapter_file(installed: bool):
+    if installed:
+        with path.open('wb') as file:
+            file.truncate(adapter['bytes'])
+    else:
+        path.unlink(missing_ok=True)
+    return {'installed': installed}
 
 
 @app.post('/api/local-model-test/extra')

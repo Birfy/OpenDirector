@@ -179,3 +179,19 @@ Host 管理带鉴权的回环网关和模型监督进程。网关在转发前检
 
 针对性测试命令和验证范围见英文版。测试使用推理替身以及真实 HTTP、媒体和
 工程资产；不下载模型，也不能替代 GPU 兼容性验证。
+
+## 在 Apple Silicon 上启用可选的 MOSS-Image-SFT 四步生成
+
+只下载 [rank-64 LoRA 文件](https://huggingface.co/lvladikov/MOSS-SFT-Distill-4step-LoRA/resolve/a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c/moss_sft_4step_rank_64_lora.safetensors)。
+在设置中查看本地推理环境目录，在该目录下新建 `adapters/moss-image-sft/`，
+将 `moss_sft_4step_rank_64_lora.safetensors` 放入其中。
+启动或重启托管的 SFT 部署，在日志中确认已启用 252 个投影。进程会校验 SHA-256
+`ee75c67bccdb11343e419b8434e904dbcaec8e7f443b3b722cc4924a69424767`。
+文件损坏会阻止启动。该文件独立于共享模型缓存。
+
+此模式使用 4 步、CFG 1、流偏移 5。每次处理提示词时在 CPU 上加载编码器，降噪前释放。
+启动和提示词编码仍可能花费数分钟，图片细节也可能变化。Base 和远程服务保留默认参数。
+在模型库勾选「支持加速 LoRA」可筛选兼容模型。文件就绪后，「加速 LoRA」默认开启。
+如需使用 50 步，先停止 SFT，关闭开关后再启动。部署会记住启动时的选择。
+文件缺失时开关不可用，安装后请刷新模型库。
+若当前适配器与排队任务不匹配，任务会中断等待复核。

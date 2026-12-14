@@ -240,3 +240,21 @@ npm run check:i18n
 Transport and supervisor checks need loopback binding and permission to inspect
 their own subprocesses. These tests use fake inference and real HTTP/media/assets;
 they do not download models or establish GPU compatibility.
+
+## Optional four-step MOSS-Image-SFT on Apple Silicon
+
+Download only [the rank-64 LoRA](https://huggingface.co/lvladikov/MOSS-SFT-Distill-4step-LoRA/resolve/a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c/moss_sft_4step_rank_64_lora.safetensors).
+In the local inference directory shown in Settings, create
+`adapters/moss-image-sft/` and place `moss_sft_4step_rank_64_lora.safetensors` there.
+Start or restart the managed SFT deployment. Its log should show 252 active projections.
+The worker verifies SHA-256 `ee75c67bccdb11343e419b8434e904dbcaec8e7f443b3b722cc4924a69424767`.
+An invalid file blocks startup. This optional file is separate from the shared model cache.
+
+This mode uses four steps, CFG 1 and flow shift 5. The CPU prompt encoder loads for
+each prompt and is released before denoising. Startup and encoding can take minutes.
+Image details can change. Base and remote services keep their defaults.
+In the model library, select **Supports LoRA acceleration** to filter compatible recipes.
+With the file present, **Turbo LoRA** defaults to on. Stop SFT before changing it.
+Turn it off and start SFT for 50 steps. The deployment remembers your selection.
+If the file is missing, the switch is disabled. Refresh after installing it.
+Queued jobs that require a different adapter stop for review.
