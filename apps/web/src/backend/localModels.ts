@@ -28,6 +28,8 @@ export interface LibraryModel {
   recipes: {
     id: string;
     acceleration?: "available" | "missing";
+    adapterBytes?: number;
+    memoryProfile?: "bf16" | "int8" | "int8-lowvram";
     capabilities: string[];
     actions: LocalAction[];
     engine: string;

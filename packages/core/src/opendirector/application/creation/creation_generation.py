@@ -244,6 +244,9 @@ class CreationGeneration(GenerationRuntime):
         if spec.kind == 'image':
             from opendirector.domain.media.image_output import resolve_image_output
             params['size'] = resolve_image_output(config, input_rules(config), intent)
+            if config['protocol'] == 'comfyui':
+                from opendirector.integrations.comfyui import moss_sampling
+                params = dict(size=params['size'], seed=new_seed(), **moss_sampling(config))
             if input_rules(config)['profile'] == 'vllm-omni-moss-image':
                 if adapter := config.get('imageAdapter'):
                     params.update(adapter['sampling'], imageAdapterId=adapter['id'])
@@ -1138,7 +1141,11 @@ class CreationGeneration(GenerationRuntime):
                 if valid and config['protocol'] == 'runninghub':
                     valid = runninghub_matches(config, job)
                 if valid and job.inputSnapshot.spec.kind == 'image':
-                    valid = config.get('imageAdapter', {}).get('id') == job.adapterParameters.get('imageAdapterId')
+                    if config['protocol'] == 'comfyui':
+                        from opendirector.integrations.comfyui import moss_sampling_matches
+                        valid = moss_sampling_matches(config, job.adapterParameters)
+                    else:
+                        valid = config.get('imageAdapter', {}).get('id') == job.adapterParameters.get('imageAdapterId')
                 if valid and job.inputSnapshot.spec.kind == 'audio' and job.inputSnapshot.spec.parameters.voiceSelection is not None:
                     from opendirector.domain.voices import voice_library_capabilities
                     capabilities = voice_library_capabilities(config)
