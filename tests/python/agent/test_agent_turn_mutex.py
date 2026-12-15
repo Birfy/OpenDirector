@@ -700,3 +700,70 @@ def test_delayed_successor_does_not_start_after_another_backend_took_over(tmp_pa
             assert pending.result(timeout=20).status_code == 200
         assert queued_turn not in launched, 'the delayed successor launched its runtime after the takeover'
         assert other_turn in launched
+
+
+def test_startup_revalidation_that_does_not_answer_does_not_hang_the_turn(tmp_path, monkeypatch):
+    lease = 1.5
+    first_started, finish_first, successor_preparing, release = (
+        threading.Event(), threading.Event(), threading.Event(), threading.Event())
+    launched = []
+
+    async def stream(self, run):
+        launched.append(str(run.turn_id))
+        if len(launched) == 1:
+            first_started.set()
+            await asyncio.to_thread(finish_first.wait, 10)
+        yield {'type': 'delta', 'text': '回复'}
+
+    _mock_runtime(monkeypatch, stream)
+    monkeypatch.setattr(LocalProjects, 'LEASE_SECONDS', lease)
+    session = str(uuid4())
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+    project_id = str(uuid4())
+    store = LocalProjects(tmp_path)
+    first_turn, queued_turn = str(uuid4()), str(uuid4())
+    armed = {'on': False}
+
+    async def skills_hook(*args):
+        if armed['on'] and not successor_preparing.is_set():
+            successor_preparing.set()
+            await asyncio.sleep(lease + 0.5)
+        return []
+
+    def hanging_renew(self, project_id, session, expected_path, *, still_active=None):
+        release.wait(20)
+        return False
+
+    monkeypatch.setattr(agent, 'skills', skills_hook)
+    try:
+        with TestClient(create_app(store), headers=headers) as client:
+            path = _open_project(client, project_id)
+            conversation = client.get(path).json()['conversationId']
+            with ThreadPoolExecutor() as pool:
+                pending = pool.submit(client.post, path + '/turns', json={
+                    'id': first_turn, 'runtime': 'default', 'conversationId': conversation, 'text': '先发'})
+                assert first_started.wait(5)
+                queued = client.post(path + '/messages', json={
+                    'id': queued_turn, 'runtime': 'default', 'conversationId': conversation, 'text': '排队'})
+                assert queued.status_code == 202, queued.text
+                armed['on'] = True
+                finish_first.set()
+                assert successor_preparing.wait(5)
+                # From here on, lease renewals (including the startup revalidation) never answer.
+                monkeypatch.setattr(CreationProjects, 'renew_agent_turn_lease', hanging_renew)
+                began = time.monotonic()
+                try:
+                    response = pending.result(timeout=lease * 4)
+                    finished = True
+                except TimeoutError:
+                    finished = False
+                elapsed = time.monotonic() - began
+                release.set()
+                if not finished:
+                    pending.result(timeout=20)
+            assert finished, 'the successor waited for a startup revalidation that never answered'
+            assert response.status_code == 200, response.text
+            assert elapsed < lease * 4
+            assert queued_turn not in launched
+    finally:
+        release.set()

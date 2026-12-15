@@ -1163,9 +1163,18 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 # before launching the runtime; a turn another backend replaced
                 # must not start its stream.
                 requested_at = time.monotonic()
+                # Bounded like the watchdog: a revalidation that does not answer
+                # within one renewal interval cannot confirm ownership.
+                revalidation = asyncio.create_task(asyncio.to_thread(
+                    projects.renew_agent_turn_lease, project_id, run_session, plan['directory']))
                 try:
-                    owned = await asyncio.to_thread(
-                        projects.renew_agent_turn_lease, project_id, run_session, plan['directory'])
+                    await asyncio.wait({revalidation}, timeout=projects.local.LEASE_SECONDS / 3)
+                    if revalidation.done():
+                        owned = revalidation.result()
+                    else:
+                        owned = False
+                        revalidation.add_done_callback(
+                            lambda task: task.cancelled() or task.exception())
                 except Exception:
                     logger.exception(f'agent.session.revalidate.failed project_id={project_id}')
                     owned = False
@@ -1300,8 +1309,13 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                     with suppress(asyncio.CancelledError):
                         await renewal
                 if pending_renewal is not None:
+                    # A renewal stuck in its worker thread must not keep the
+                    # finished turn (and its queue) waiting.
                     with suppress(Exception, asyncio.CancelledError):
-                        await pending_renewal
+                        await asyncio.wait({pending_renewal}, timeout=projects.local.LEASE_SECONDS / 3)
+                    if not pending_renewal.done():
+                        pending_renewal.add_done_callback(
+                            lambda task: task.cancelled() or task.exception())
                 try:
                     await asyncio.to_thread(agent_timing.write, plan['directory'], turn_id, timing,
                                             round(time.monotonic() - turn_started, 3))
