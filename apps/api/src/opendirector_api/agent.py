@@ -25,7 +25,7 @@ from opendirector.agent.references import TurnReference, resolve_turn_references
 from opendirector.agent.citations import referenced_sources, with_trace_sources
 from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog, runtime_status
 from opendirector.agent.skills import skills
-from opendirector.agent import timing as agent_timing
+from opendirector.agent import native, timing as agent_timing
 from opendirector.application.providers.model_availability import requests_for
 from opendirector.domain.creation.base import agent_command_id
 from opendirector.domain.projects import ProjectError
@@ -36,6 +36,14 @@ from opendirector.integrations.chat_completions import gateway_output_limit
 from opendirector_api.localization import localized_error_for_language
 
 logger = logging.getLogger(__name__)
+
+def _streaming_reply(reply_id: str, message: dict) -> dict:
+    reply = {'id': reply_id, 'role': 'assistant', 'text': '', 'status': 'streaming', 'startedAt': _utc_now(),
+             **{key: message[key] for key in ('model', 'modelIsCliDefault', 'runtime') if key in message}}
+    if message.get('runtime') == 'default' and native.bundled_engine() == 'pi':
+        reply['traceEngine'] = 'pi'
+    return reply
+
 
 class _LeaseLost(Exception):
     """The running turn no longer holds the project agent session."""
@@ -323,9 +331,7 @@ class Conversations:
                     self.projects.local.start_agent_session(db, project_id, directory, agent_session)
                 value['messages'].append(begin)
                 reply_id = str(uuid5(UUID(begin['id']), 'assistant'))
-                value['messages'].append({'id': reply_id,
-                    'role': 'assistant', 'text': '', 'status': 'streaming', 'startedAt': _utc_now(),
-                    **{key: begin[key] for key in ('model', 'modelIsCliDefault', 'runtime') if key in begin}})
+                value['messages'].append(_streaming_reply(reply_id, begin))
                 value.update(draft='', draftContent=None, assets=[], skills=[],
                              revision=value.get('revision', 0) + 1)
                 changed = True
@@ -359,8 +365,9 @@ class Conversations:
                     started = self._started.pop(finish['id'], None)
                 def stamped(message):
                     result = dict(finish)
-                    if message.get('startedAt'):
-                        result['startedAt'] = message['startedAt']
+                    for key in ('startedAt', 'traceEngine'):
+                        if key in message:
+                            result[key] = message[key]
                     if finish.get('status') in TIMED_STATUSES and started is not None:
                         result.setdefault('finishedAt', finish_at)
                         result.setdefault('durationMs', max(0, round((finish_mono - started) * 1000)))
@@ -426,6 +433,61 @@ class Conversations:
             durable_json(file, value)
         return queued
 
+    def queue_and_dispatch(self, project_id: UUID, session: str, message: dict,
+                           conversation_id: UUID | None, agent_session: str) -> dict:
+        """Accept a message on an idle project and start it as this turn, atomically.
+
+        Queueing and reserving the project agent session happen in one
+        transaction. If another backend holds the project, nothing is written,
+        so a rejected message cannot be picked up and run later by the winner.
+        """
+        with self.projects.local.transaction() as db:
+            self.projects._recover()
+            directory, _ = self.projects._find(db, project_id)
+            self.projects._lease(db, project_id, directory, session, browser_only=True)
+            folder = child(directory, 'agent-runs')
+            folder.mkdir(exist_ok=True)
+            file = child(folder, 'conversation.json')
+            value = read_json(file) if file.exists() else {'messages': [], **Draft().model_dump()}
+            value['conversationId'] = value.get('conversationId') or str(uuid5(project_id, 'assistant'))
+            if conversation_id is not None and str(conversation_id) != value['conversationId']:
+                raise ProjectError('当前对话已切换，请重新加载后重试；原对话未覆盖。', 409)
+            if any(item['id'] == message['id']
+                   for conversation in [value, *value.get('archivedConversations', [])]
+                   for item in conversation['messages']):
+                raise ProjectError('这条消息已接受，请读取对话，不要重复发送。', 409)
+            expected = message.pop('expectedRevision', None)
+            if expected is not None and expected != value.get('revision', 0):
+                raise ProjectError('对话已在别处更新，请刷新后重试。', 409)
+            revision_of = message.get('revisionOf')
+            if revision_of is not None:
+                blocked = revision_error(value['messages'], str(revision_of))
+                if blocked:
+                    raise ProjectError(blocked, 409)
+                message['inheritedJobs'] = inherited_jobs(value['messages'], str(revision_of),
+                    self.projects.snapshot(project_id).jobs)
+            if 'queueSeq' in value:
+                value['_queueSeq'] = value.pop('queueSeq')
+            value['_queueSeq'] = value.get('_queueSeq', 0) + 1
+            # Reserve the project only after the message itself is acceptable, and
+            # before anything is written, so a refusal leaves no trace.
+            self.projects.local.start_agent_session(db, project_id, directory, agent_session)
+            # An older stranded message keeps its place; this one waits behind it.
+            queued = {**message, 'status': 'queued', 'queueSeq': value['_queueSeq']}
+            value['messages'].append(queued)
+            pending = next(item for item in value['messages'] if item.get('status') == 'queued')
+            index = value['messages'].index(pending)
+            pending['status'] = 'complete'
+            reply_id = str(uuid5(UUID(pending['id']), 'assistant'))
+            value['messages'].insert(index + 1, _streaming_reply(reply_id, pending))
+            value.update(draft='', draftContent=None, assets=[], skills=[],
+                         revision=value.get('revision', 0) + 1)
+            durable_json(file, value)
+            with self._started_lock:
+                self._started[reply_id] = _monotonic()
+            result = public_conversation(value)
+        return {'message': pending, 'conversation': with_trace_sources(result, directory)}
+
     def dispatch(self, project_id: UUID, session: str | None = None,
                  agent_session: str | None = None, *, predecessor: str | None = None) -> dict | None:
         """Start the oldest queued message as this turn's user message.
@@ -453,10 +515,7 @@ class Conversations:
             index = value['messages'].index(pending)
             pending['status'] = 'complete'
             reply_id = str(uuid5(UUID(pending['id']), 'assistant'))
-            value['messages'].insert(index + 1, {
-                'id': reply_id,
-                'role': 'assistant', 'text': '', 'status': 'streaming', 'startedAt': _utc_now(),
-                **{key: pending[key] for key in ('model', 'runtime') if key in pending}})
+            value['messages'].insert(index + 1, _streaming_reply(reply_id, pending))
             value.update(draft='', draftContent=None, assets=[], skills=[],
                          revision=value.get('revision', 0) + 1)
             durable_json(file, value)
@@ -610,6 +669,7 @@ class Conversations:
             turns.append({'id': message['id'], 'number': len(turns) + 1,
                           'text': (message.get('text') or '')[:200],
                           'runtime': reply.get('runtime') or message.get('runtime') or 'default',
+                          **({'traceEngine': 'pi'} if reply.get('traceEngine') == 'pi' else {}),
                           'model': reply.get('model') or message.get('model'),
                           'status': status,
                           'startedAt': _timestamp(reply.get('startedAt')),
@@ -1040,9 +1100,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         lost = asyncio.Event()
         stop_renewal = threading.Event()
         in_flight_renewal: asyncio.Task[bool] | None = None
-        # Monotonic time until which this turn's lease is confirmed. The lease is
-        # taken when the turn is admitted, shortly before this point.
-        confirmed_until = time.monotonic() + projects.local.LEASE_SECONDS
+        # Monotonic time until which this turn's lease is confirmed, counted from
+        # when the lease was granted at admission, not from when this turn starts
+        # producing (model and skill preparation can take part of the lease).
+        confirmed_until = plan.get('lease_granted_at', time.monotonic()) + projects.local.LEASE_SECONDS
+        lease_lost_before_start = False
 
         async def renew_session() -> None:
             """Keep the project writable while a turn outlives the lease it started under.
@@ -1096,6 +1158,22 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
             chain.conversation_id = UUID(saved['conversationId'])
             chain.events.put({'type': 'start', 'conversation': saved})
             renewal = asyncio.create_task(renew_session())
+            if time.monotonic() >= confirmed_until:
+                # Preparation outlived the granted lease. Confirm ownership again
+                # before launching the runtime; a turn another backend replaced
+                # must not start its stream.
+                requested_at = time.monotonic()
+                try:
+                    owned = await asyncio.to_thread(
+                        projects.renew_agent_turn_lease, project_id, run_session, plan['directory'])
+                except Exception:
+                    logger.exception(f'agent.session.revalidate.failed project_id={project_id}')
+                    owned = False
+                if owned:
+                    confirmed_until = requested_at + projects.local.LEASE_SECONDS
+                else:
+                    lease_lost_before_start = True
+                    lost.set()
             active = active_messages(saved['messages'])
             previous_sources = {source['id']: source for reply in active[:-2]
                                 for source in reply.get('sources', [])}
@@ -1129,50 +1207,54 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 turn_references=tuple(TurnReference.model_validate(ref) for ref in message.get('turnReferences', [])),
                 earlier_references=tuple(TurnReference.model_validate(ref) for reply in active[:-2]
                     for ref in reply.get('turnReferences', [])))
-            async with aclosing(runtimes.stream(run)) as stream:
-                iterator = stream.__aiter__()
-                while True:
-                    try:
-                        event = await _next_event_or_lease_loss(iterator, lost)
-                    except _LeaseLost:
-                        status = 'interrupted'
-                        break
-                    except StopAsyncIteration:
-                        break
-                    if event['type'] == 'model':
-                        reported_model = reported_model or event['model']
-                        continue
-                    if event['type'] == 'delta':
-                        text += event['text']
-                        inherited = ([source for source in referenced_sources(text, previous_sources)
-                                      if source['id'] not in sources]
-                                     if previous_sources and '\ue201' in event['text'] else [])
-                        if inherited:
-                            sources.update({source['id']: source for source in inherited})
-                            chain.events.put({'type': 'sources', 'sources': inherited})
-                    if event['type'] == 'replace':
-                        text = event['text']
-                    if event['type'] == 'sources':
-                        for source in event['sources']:
-                            sources.setdefault(source['id'], source)
-                    if event['type'] == 'plan':
-                        steps = event['entries']
-                    if event['type'] == 'tool':
-                        # Measurement is a side ledger: the per-call numbers must
-                        # not become part of the tool call the turn persists.
-                        agent_timing.note(timing, event)
-                        position = positions.get(event['id'])
-                        previous = activities[position] if position is not None else None
-                        activity = {**{key: item for key, item in event.items()
-                                       if key not in {'type', 'timing'}},
-                                    'textOffset': previous['textOffset'] if previous else len(text)}
-                        if position is None:
-                            positions[event['id']] = len(activities)
-                            activities.append(activity)
-                        else:
-                            activities[position] = activity
-                        event = {'type': 'tool', **activity}
-                    chain.events.put(event)
+            if lease_lost_before_start:
+                # Do not launch the runtime for a turn that no longer owns the project.
+                status = 'interrupted'
+            else:
+                async with aclosing(runtimes.stream(run)) as stream:
+                    iterator = stream.__aiter__()
+                    while True:
+                        try:
+                            event = await _next_event_or_lease_loss(iterator, lost)
+                        except _LeaseLost:
+                            status = 'interrupted'
+                            break
+                        except StopAsyncIteration:
+                            break
+                        if event['type'] == 'model':
+                            reported_model = reported_model or event['model']
+                            continue
+                        if event['type'] == 'delta':
+                            text += event['text']
+                            inherited = ([source for source in referenced_sources(text, previous_sources)
+                                          if source['id'] not in sources]
+                                         if previous_sources and '\ue201' in event['text'] else [])
+                            if inherited:
+                                sources.update({source['id']: source for source in inherited})
+                                chain.events.put({'type': 'sources', 'sources': inherited})
+                        if event['type'] == 'replace':
+                            text = event['text']
+                        if event['type'] == 'sources':
+                            for source in event['sources']:
+                                sources.setdefault(source['id'], source)
+                        if event['type'] == 'plan':
+                            steps = event['entries']
+                        if event['type'] == 'tool':
+                            # Measurement is a side ledger: the per-call numbers must
+                            # not become part of the tool call the turn persists.
+                            agent_timing.note(timing, event)
+                            position = positions.get(event['id'])
+                            previous = activities[position] if position is not None else None
+                            activity = {**{key: item for key, item in event.items()
+                                           if key not in {'type', 'timing'}},
+                                        'textOffset': previous['textOffset'] if previous else len(text)}
+                            if position is None:
+                                positions[event['id']] = len(activities)
+                                activities.append(activity)
+                            else:
+                                activities[position] = activity
+                            event = {'type': 'tool', **activity}
+                        chain.events.put(event)
         except asyncio.CancelledError:
             status = 'stopped'
             raise
@@ -1254,6 +1336,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 if status != 'complete' or chain.stopped:
                     break
                 next_session = str(uuid4())
+                lease_granted_at = time.monotonic()
                 async with admission.setdefault(project_id, asyncio.Lock()):
                     if not chain.stopped and not stop_dispatch_renewal.is_set():
                         in_flight_dispatch_renewal = asyncio.create_task(
@@ -1287,6 +1370,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 plan = await plan_for(project_id, dispatched['message'], chain.session, plan['directory'], None)
                 plan['start'] = dispatched['conversation']
                 plan['run_session'] = run_session
+                # The successor lease was taken by dispatch, before plan_for.
+                plan['lease_granted_at'] = lease_granted_at
                 saved = None
         except asyncio.CancelledError:
             status, error = 'stopped', None
@@ -1382,6 +1467,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
             await asyncio.to_thread(refuse_foreign_agent_turn, project_id)
             plan = await prepare(project_id, value, session, accept_language)
             run_session = str(uuid4())
+            lease_granted_at = time.monotonic()
             try:
                 plan['start'] = await asyncio.to_thread(conversations.update, project_id, session,
                     begin=plan['message'], conversation_id=value.conversationId,
@@ -1394,6 +1480,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 # where they already look instead of as a bare status code.
                 return rejected(UUID(plan['message']['id']), failure, accept_language)
             plan['run_session'] = run_session
+            plan['lease_granted_at'] = lease_granted_at
             return launch(project_id, plan, UUID(plan['start']['conversationId']))
 
     @router.post('/messages')
@@ -1419,16 +1506,16 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 chain.events.put({'type': 'queued', 'message': queued})
                 return JSONResponse({'queued': queued, 'chainId': str(chain.id),
                                      'turnId': str(chain.turn)}, status_code=202)
-            await asyncio.to_thread(refuse_foreign_agent_turn, project_id)
             check = revalidate(plan)
             if check is not None:
                 await asyncio.to_thread(check)
-            await asyncio.to_thread(conversations.queue, project_id, session, plan['message'], value.conversationId)
             start_session = str(uuid4())
-            dispatched = await asyncio.to_thread(conversations.dispatch, project_id, session, start_session)
-            if dispatched is None:
-                raise ProjectError('这条消息未能开始执行，请重新发送。', 409)
+            lease_granted_at = time.monotonic()
+            dispatched = await asyncio.to_thread(
+                conversations.queue_and_dispatch, project_id, session, plan['message'],
+                value.conversationId, start_session)
             started = await plan_for(project_id, dispatched['message'], session, plan['directory'], accept_language)
+            started['lease_granted_at'] = lease_granted_at
             started['start'] = dispatched['conversation']
             started['run_session'] = start_session
             return launch(project_id, started, UUID(dispatched['conversation']['conversationId']))

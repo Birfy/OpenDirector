@@ -8,6 +8,7 @@ import pytest
 from test_creation_canvas_service import project, send, ver
 from test_timeline_fonts import timeline_document
 from opendirector.domain.projects import ProjectError
+from project_paths import project_dir
 from test_creation_assets import import_asset
 
 
@@ -73,7 +74,7 @@ async def test_agent_package_tools_reject_replaced_execution_root_and_ancestors(
     document, _, _ = timeline_document(project, tmp_path)
     assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
     before = store.snapshot(pid)
-    folder, turn = store.root / 'Unified', uuid4()
+    folder, turn = project_dir(store, pid), uuid4()
     work = folder / 'agent-runs' / str(turn) / 'work'
     work.mkdir(parents=True)
     anchor = {'work': work, 'turn': work.parent, 'agent-runs': work.parent.parent}[component]
@@ -293,7 +294,7 @@ async def test_live_agent_gateway_package_roundtrip_scopes_files_without_large_j
     document, _, _ = timeline_document(project, tmp_path, font_bytes=big_font.read_bytes())
     assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
     turn = uuid4()
-    directory = store.root / 'Unified'
+    directory = project_dir(store, pid)
     work = directory / 'agent-runs' / str(turn) / 'work'; work.mkdir(parents=True)
     run = RunContext(runtime='codex', project_id=pid, turn_id=turn, session=session,
         directory=directory, config=None, messages=[], selected_skills=[])
@@ -304,10 +305,27 @@ async def test_live_agent_gateway_package_roundtrip_scopes_files_without_large_j
     fingerprint, size = file_identity(archive)
     assert size > 4 * 1024 * 1024  # Exceeds gateway JSON envelope; bytes must stay on disk.
     arguments = dict(path='saved.timeline.zip', operationId=str(uuid4()), archiveFingerprint=fingerprint)
+    from uuid import UUID, uuid5
+    from opendirector.infrastructure.creation_files import upload_directory
+    handle = uuid5(UUID(arguments['operationId']), 'archive-upload')
+    (work / 'empty.timeline.zip').touch()
+    before = store.snapshot(pid)
+    for path in ('missing.timeline.zip', 'empty.timeline.zip'):
+        invalid = await gateway.call('import', 'timeline_package_import', {**arguments, 'path': path})
+        assert invalid.error and invalid.release_id
+        assert not upload_directory(store.state_dir, pid, handle).exists()
+        assert store.snapshot(pid) == before
     imported = await gateway.call('import', 'timeline_package_import', arguments)
     assert imported.error is None and imported.value['status'] == 'applied', imported
+    assert (await gateway.call('import', 'timeline_package_import', arguments)).value == imported.value
+    assert (await gateway.call('import', 'timeline_package_import', {**arguments, 'path': 'other.timeline.zip'})).value['code'] == 'command_conflict'
     replay = await gateway.call('replay', 'timeline_package_import', arguments)
     assert replay.error is None and replay.value == imported.value
+    wrong_fingerprint = {**arguments, 'operationId': str(uuid4()), 'archiveFingerprint': 'sha256:' + '0' * 64}
+    failed = await gateway.call('fingerprint', 'timeline_package_import', wrong_fingerprint)
+    assert failed.error and not failed.release_id
+    assert (await gateway.call('fingerprint', 'timeline_package_import', wrong_fingerprint)).value == failed.value
+    assert (await gateway.call('fingerprint', 'timeline_package_import', {**wrong_fingerprint, 'archiveFingerprint': fingerprint})).value['code'] == 'command_conflict'
     assert (await gateway.call('overwrite', 'timeline_package_export',
         dict(editorId=str(document['id']), revision=1, path='saved.timeline.zip'))).error
     assert file_identity(archive) == (fingerprint, size)

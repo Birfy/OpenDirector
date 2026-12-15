@@ -293,12 +293,18 @@ class CreationHistory:
         jobs = {j.id: j for j in snapshot.jobs}
         assets = {a.id: a for a in snapshot.assets}
         kinds = {i.id: i.kind for i in snapshot.canvasItems if i.id in families}
+        primary_kinds = {str(result.jobId): result.asset.kind
+                         for result in snapshot.results if result.role == 'primary'}
         for result in snapshot.results:
             parents = owners.get(result.specId, set()) | {jobs[result.jobId].originItemId}
             asset = assets.get(result.asset.assetId)
             for item_id in parents:
-                if item_id in families and asset is not None and (
-                        result.role == 'primary' or asset.kind == kinds[item_id]):
+                if item_id not in families or asset is None:
+                    continue
+                kind = kinds[item_id]
+                side_version = (result.role != 'primary' and asset.kind == kind
+                                and primary_kinds.get(str(result.jobId)) == kind)
+                if result.role == 'primary' or side_version:
                     families[item_id].add(result.asset.assetId)
         return dict(eventCursor=snapshot.eventCursor, counts={str(key): len(value & assets.keys()) for key, value in families.items()})
 
@@ -400,9 +406,8 @@ class CreationHistory:
                     if item.id in document.data.nodeIds and (asset := current_asset(snapshot, item)) is not None))
         # Read independent tool ledgers once, retaining their deletion protection.
         asset_keys = {str(key): key for key in statuses}
-        with self.projects.local.transaction() as db:
-            self.projects._recover()
-            path, _ = self.projects._find(db, snapshot.project.id)
+        with self.projects._tool_lock(snapshot.project.id):
+            path, _ = self.projects._published_manifest(snapshot.project.id)
             folder = gateway().child(path, 'tool-tasks')
             if folder.exists():
                 for entry in folder.glob('*.json'):
@@ -469,8 +474,7 @@ class CreationHistory:
                 raise ContractError('preview_expired', '素材使用情况已变化，请重新检查删除影响。')
             if not preview['canDelete']:
                 raise ContractError('role_restricted', '素材仍被参考、任务、历史或编辑文档使用。')
-            with self.projects.local.transaction() as db:
-                path = self.projects._find(db, command.projectId)[0]
+            path = self.projects._published_manifest(command.projectId)[0]
             for deletion in files:
                 file = gateway().child(gateway().child(path, 'assets'), str(deletion.assetId))
                 if (file.exists() or file.is_symlink()) and gateway().file_identity(file) != (deletion.fingerprint, deletion.size):
@@ -485,7 +489,8 @@ class CreationHistory:
             if command.payload.clearHistory:
                 data['undoClearedThrough'] = before.eventCursor
             return self._revisions(before, data)
-        return self.projects.commit(command, apply, session=session, source=source, deletes=files)
+        with self.projects._tool_lock(command.projectId):
+            return self.projects.commit(command, apply, session=session, source=source, deletes=files)
 
     def _inventory(self, snapshot, *, records=None):
         current = {asset.id for item in snapshot.canvasItems if (asset := current_asset(snapshot, item)) is not None}

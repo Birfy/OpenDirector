@@ -5,8 +5,9 @@ GenerationRuntime; every business write publishes a creation commit.
 """
 import asyncio
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
+import hmac
 import re
 import secrets
 from uuid import uuid4, uuid5
@@ -23,7 +24,8 @@ from opendirector.domain.creation.canvas import TextCanvasItem, ImageCanvasItem,
 from opendirector.domain.creation.base import ObjectVersion
 from opendirector.domain.creation.commands import CommandReceipt, command_fingerprint
 from opendirector.domain.creation.commands import parse_command
-from opendirector.domain.creation.generation import (DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
+from opendirector.domain.creation.generation import (
+    resolve_h3_timeline_guide, DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
                                                      reference_music_seconds, validate_generation)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
 from opendirector.domain.creation.project import ProjectSnapshot
@@ -31,6 +33,7 @@ from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers.minimax_speech import is_minimax_speech
+from opendirector.domain.providers.runninghub_models import runninghub_parameters
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import duration_matches
 from opendirector.domain.media.video_output import apply_video_resolution
@@ -46,6 +49,16 @@ from opendirector.media.filenames import with_extension
 _INPUTS = ContextVar('creation_generation_inputs', default=None)
 # Connection facts a job freezes for a helper model; credentials stay in the model settings.
 SNAPSHOT_KEYS = ('kind', 'modelId', 'url', 'protocol', 'connectionType')
+
+
+def runninghub_connection(config):
+    scope = f"runninghub:{config['id']}".encode()
+    return hmac.digest(config['apiKey'].encode(), scope, 'sha256').hex()
+
+
+def runninghub_matches(config, job):
+    saved = job.adapterParameters.get('connectionId')
+    return isinstance(saved, str) and saved.isascii() and hmac.compare_digest(saved, runninghub_connection(config))
 
 
 def version(kind, obj):
@@ -81,7 +94,7 @@ class ProviderMedia:
 
     def frozen_model(self, frozen):
         """Credentials for a helper model an accepted job froze, while its connection is unchanged."""
-        config = self.runtime.configs.resolve(frozen['id'], frozen['kind'])
+        config = self.runtime.configs.resolve(frozen['id'], frozen['kind'], require_running=True)
         if any(config.get(key) != frozen.get(key) for key in SNAPSHOT_KEYS):
             raise ProjectError('已接受任务的扒谱模型配置已变化，请新建尝试。', 409)
         return config
@@ -105,10 +118,24 @@ def transmitted_assets(references):
     return assets
 
 
+def reject_source_subtitle(snapshot, spec):
+    subtitle_id = spec.parameters.subtitleAssetId
+    if subtitle_id is None:
+        return
+    if any(result.asset.assetId == subtitle_id and result.role == 'subtitle' and result.variant == 'source_srt'
+           for result in snapshot.results):
+        raise ContractError(
+            'audio_subtitle_source',
+            '生成的原文字幕不能作为配音字幕，请选择目标字幕或导入的字幕。',
+            spec.id,
+        )
+
+
 class CreationGeneration(GenerationRuntime):
     def __init__(self, projects, configs, provider=None, *, availability=None):
         super().__init__()
         self.projects, self.configs = projects, configs
+        self.local_engines = None
         self.assets = CreationAssets(projects)
         self.store = ProviderMedia(self)
         self.settings = gateway().settings(projects.local.repository)
@@ -129,7 +156,14 @@ class CreationGeneration(GenerationRuntime):
         # Project accepted jobs without revalidating the current speech catalog.
         profile = 'minimax-speech' if is_minimax_speech(config) else input_rules(config)['profile']
         assets = {a.id: a for a in self.projects.snapshot(job.projectId).assets}
-        reference_ids = [str(asset_id) for asset_id in transmitted_assets(job.inputSnapshot.references)]
+        segment = spec.parameters.h3Segment if spec.kind == 'video' else None
+        guide = resolve_h3_timeline_guide(spec, job.inputSnapshot.references)
+        guide_inputs = {'h3Segment': True} if segment is not None else {}
+        if guide is not None:
+            guide_inputs['h3Guide'] = dict(assetId=str(guide.asset.assetId), frames=segment.sourceFrames)
+        references = tuple(item for item in job.inputSnapshot.references
+                           if guide is None or item.referenceId != guide.referenceId)
+        reference_ids = [str(asset_id) for asset_id in transmitted_assets(references)]
         content = None
         binding_content = None
         if spec.promptContent is not None:
@@ -156,6 +190,8 @@ class CreationGeneration(GenerationRuntime):
             if content is not None:
                 content.insert(0, dict(type='text', text=prefix + ('\n\n' if content else '')))
         adapter_content = {}
+        if job.runningHubSucceededAt:
+            adapter_content['runningHubSucceededAt'] = job.runningHubSucceededAt.isoformat()
         if model.protocol in {'kling_video', 'happywan_video'}:
             prefix = 'kling' if model.protocol == 'kling_video' else 'happywan'
             adapter_content = {
@@ -175,7 +211,7 @@ class CreationGeneration(GenerationRuntime):
             externalTaskId=job.externalTaskId, providerRequestId=job.providerRequestId, assetId=str(job.asset.assetId) if job.asset else None,
             adopted=job.adopted, error=None, errorDetails=job.errorDetails.model_dump(mode='json') if job.errorDetails else None,
             inputSnapshot={'references': {str(r.asset.assetId): r.asset.fingerprint for r in job.inputSnapshot.references}},
-            technicalCheck=job.technicalCheck.model_dump(mode='json') if job.technicalCheck else None, **adapter_content)
+            technicalCheck=job.technicalCheck.model_dump(mode='json') if job.technicalCheck else None, **adapter_content, **guide_inputs)
 
     def _parameters(self, spec, config, node, records):
         params = {'text': {'thinking': 'auto', 'max_tokens': 8192},
@@ -196,6 +232,10 @@ class CreationGeneration(GenerationRuntime):
         if spec.kind == 'video' and config['protocol'] == 'happywan_video':
             from opendirector.domain.providers.happywan import parameters
             return parameters(config, intent, watermark=not self.settings.get()['removeWatermark'])
+        if spec.kind == 'video' and config['protocol'] == 'runninghub':
+            has_images = any(records[key]['kind'] == 'image' for key in node['referenceIds'])
+            return {**runninghub_parameters(config, intent, has_images),
+                    'watermark': not self.settings.get()['removeWatermark'], 'connectionId': runninghub_connection(config)}
         if spec.kind == 'video' and config['protocol'] == 'kling_video':
             from opendirector.domain.providers.kling_models import kling_parameters
             return kling_parameters(config, intent, any(records[key]['kind'] == 'image' for key in node['referenceIds']))
@@ -204,6 +244,16 @@ class CreationGeneration(GenerationRuntime):
         if spec.kind == 'image':
             from opendirector.domain.media.image_output import resolve_image_output
             params['size'] = resolve_image_output(config, input_rules(config), intent)
+            if config['protocol'] == 'comfyui':
+                from opendirector.integrations.comfyui import moss_sampling
+                params = dict(size=params['size'], seed=new_seed(), **moss_sampling(config))
+            if input_rules(config)['profile'] == 'vllm-omni-moss-image':
+                if adapter := config.get('imageAdapter'):
+                    params.update(adapter['sampling'], imageAdapterId=adapter['id'])
+                elif config['modelId'] == 'moss-image-sft-8step':
+                    params.update(num_inference_steps=8, guidance_scale=1.0, flow_shift=5.0)
+                else:
+                    params.update(num_inference_steps=50, guidance_scale=3.0, flow_shift=5.0)
             if input_rules(config)['profile'] == 'openai-gpt-image' and spec.parameters.quality != 'auto':
                 params['quality'] = spec.parameters.quality
             if (input_rules(config)['profile'] == 'vllm-omni-image'
@@ -240,6 +290,10 @@ class CreationGeneration(GenerationRuntime):
                 params['source_language'] = intent['sourceLanguage']
             if intent.get('subtitleAssetId'):
                 params['subtitleAssetId'] = str(intent['subtitleAssetId'])
+            if intent.get('generateSubtitles') is False:
+                params['generate_subtitles'] = False
+            if intent.get('videoUrl'):
+                params['video_url'] = intent['videoUrl']
             if intent.get('voice'):
                 params['voice'] = intent['voice']
             if intent.get('outputVideo'):
@@ -256,13 +310,13 @@ class CreationGeneration(GenerationRuntime):
             control = rules['profile'] == 'fasth3-omni' and node.get('videoMode') == 'control'
             if control:
                 params = control_parameters(node, records, resolution=str(intent.get('resolution', 'auto')).upper())
-                params['seed'] = new_seed()
+                params['seed'] = spec.parameters.seed if spec.parameters.seed is not None else new_seed()
                 seconds = None  # The control video sets the length.
             elif rules['profile'] == 'fasth3-omni':
                 params = video_parameters(node, records, duration_seconds=seconds)
                 if config.get('videoAdapter') == 'fasth3_dual' and node.get('videoMode') == 'first_frame':
                     params['num_inference_steps'] = 20
-                params['seed'] = new_seed()
+                params['seed'] = spec.parameters.seed if spec.parameters.seed is not None else new_seed()
             elif rules['profile'] == 'standard-video':
                 params = {}
             if seconds is None and config.get('videoCapabilities') and not control:
@@ -297,7 +351,8 @@ class CreationGeneration(GenerationRuntime):
             else:
                 apply_video_resolution(params, node, records, config, output)
             if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni'} and 'duration' in params:
-                params.update(video_frame_parameters(params['duration'], params.get('fps', FPS)))
+                segment_frames = params.get('num_frames') if rules['profile'] == 'fasth3-omni' and spec.parameters.h3Segment is not None else None
+                params.update(video_frame_parameters(params['duration'], params.get('fps', FPS), segment_frames))
         if spec.kind in {'image', 'video'} and config['protocol'] == 'volcengine':
             params['watermark'] = not self.settings.get()['removeWatermark']
         if spec.kind == 'image' and input_rules(config)['profile'] == 'moss-image':
@@ -314,7 +369,7 @@ class CreationGeneration(GenerationRuntime):
         return params
 
     @staticmethod
-    def _execution(kind, parameters, config):
+    def _execution(kind, parameters, config, resolved=()):
         if kind == 'text':
             return dict(kind=kind, thinking=parameters['thinking'], maxTokens=parameters['max_tokens'])
         if kind == 'image':
@@ -328,6 +383,9 @@ class CreationGeneration(GenerationRuntime):
             return dict(kind=kind, creationType='music', format='mp3', maxDurationSeconds=parameters['duration'],
                         scoreMode=parameters.get('score_mode'), seed=parameters.get('seed'))
         if kind == 'audio' and input_rules(config)['profile'] == 'seed-audio':
+            connected_video = any(
+                reference.asset.kind == 'video' and reference.transmission != 'context_only'
+                for reference in resolved)
             return dict(kind=kind, taskType=parameters['taskType'],
                         outputKind='video' if parameters['taskType'] == 'dubbing' or parameters.get('output_video') else None,
                         outputVideo=bool(parameters.get('output_video')), voice=parameters.get('voice'),
@@ -336,7 +394,9 @@ class CreationGeneration(GenerationRuntime):
                         pitchRate=parameters.get('pitch_rate'),
                         targetLanguage=parameters.get('target_language'),
                         sourceLanguage=parameters.get('source_language'),
-                        subtitleAssetId=parameters.get('subtitleAssetId'))
+                        videoUrl=None if connected_video else parameters.get('video_url'),
+                        subtitleAssetId=parameters.get('subtitleAssetId'),
+                        generateSubtitles=parameters.get('generate_subtitles', True))
         if kind == 'audio':
             if input_rules(config)['profile'] in {'moss-speech', 'minimax-speech'}:
                 return dict(kind=kind, voice=parameters['voice'], format='mp3')
@@ -392,7 +452,7 @@ class CreationGeneration(GenerationRuntime):
             if mode not in {'submit', 'remote', 'download', 'local'} or latest.cancelRequested and (latest.remoteCancellation == 'confirmed' or mode == 'submit'):
                 return
             if mode in {'submit', 'remote'} and config is None:
-                config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'])
+                config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
             token = _INPUTS.set(latest)
             await super()._run(task, pinned, config, mode)
         finally:
@@ -425,7 +485,7 @@ class CreationGeneration(GenerationRuntime):
         resolved_inputs=None,
     ):
         if resolved_inputs is None:
-            config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind)
+            config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind, require_running=True)
             public = ModelConfigPublic.from_service(config, self.availability.effective_input_rules(config))
             effective_spec, resolved = current_generation_inputs(snapshot, spec, public.inputRules)
             effective_spec = execution_spec(effective_spec, resolved, public.inputRules)
@@ -433,6 +493,8 @@ class CreationGeneration(GenerationRuntime):
             config, public, effective_spec, resolved = resolved_inputs
         try:
             validate_generation(effective_spec, public, resolved, submitting=True)
+            if effective_spec.kind == 'audio':
+                reject_source_subtitle(snapshot, effective_spec)
             if effective_spec.kind == 'audio' and effective_spec.parameters.creationType == 'audio':
                 if prechecked_voice is not None:
                     old_spec, voice_spec, voice_config, voice_failure = prechecked_voice
@@ -466,6 +528,7 @@ class CreationGeneration(GenerationRuntime):
             spec=effective_spec.model_copy(update={'purpose': 'generation', 'currentResultId': None}),
             model=ModelSnapshot(
                 modelConfigId=public.id,
+                **(self.local_engines.job_metadata(config) if self.local_engines else {}),
                 inputRules=public.inputRules,
                 **{k: getattr(public, k) for k in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')},
             ),
@@ -561,7 +624,7 @@ class CreationGeneration(GenerationRuntime):
                 issues.append({'code': 'invalid_input', 'message': '请选择生成模型。', 'objectId': str(spec.id)})
             else:
                 try:
-                    config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind)
+                    config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind, require_running=True)
                     rules_dict = self.availability.effective_input_rules(config)
                     public = ModelConfigPublic.from_service(config, rules_dict)
                     by_connection[public.connectionType] = by_connection.get(public.connectionType, 0) + 1
@@ -683,6 +746,36 @@ class CreationGeneration(GenerationRuntime):
             'items': items,
         }
 
+    def _finalize_draft(self, snapshot, command, agent_origin):
+        payload = command.payload
+        draft = next((job for job in snapshot.jobs if job.id == payload.sourceDraftJobId), None)
+        if (not draft or draft.status != 'succeeded' or draft.inputSnapshot.spec.id != payload.specId
+                or draft.inputSnapshot.model.protocol != 'runninghub' or draft.execution.resolution != '480P'
+                or not draft.externalTaskId or not draft.runningHubSucceededAt):
+            raise ContractError('runninghub_draft', '请选择该节点已成功生成的 RunningHub 480P 样片。', payload.sourceDraftJobId)
+        now = datetime.now(timezone.utc)
+        if not timedelta() <= now - draft.runningHubSucceededAt < timedelta(days=14):
+            raise ContractError('runninghub_expired', '样片转正仅在生成成功后的 14 天内有效。', draft.id)
+        model = draft.inputSnapshot.model
+        try:
+            config = self.configs.resolve(str(model.modelConfigId), 'video', require_running=True)
+        except ProjectError:
+            config = None
+        if (not config or config['protocol'] != model.protocol or config['modelId'] != model.modelId
+                or config['url'] != model.url or not runninghub_matches(config, draft)):
+            raise ContractError('runninghub_account', '请恢复生成样片时的 RunningHub 服务和 API Key。', draft.id)
+        self.provider.validate('video', config)
+        spec = draft.inputSnapshot.spec
+        final_spec = spec.model_copy(update={'parameters': spec.parameters.model_copy(update={'resolution': '1080P'})})
+        inputs = draft.inputSnapshot.model_copy(update={'spec': final_spec, 'sourceDraftJobId': draft.id})
+        parameters = {**draft.adapterParameters, 'operation': 'draft', 'sourceTaskId': draft.externalTaskId,
+                      'resolution': '1080P', 'watermark': not self.settings.get()['removeWatermark']}
+        return Job(id=uuid5(command.commandId, 'job'), projectId=snapshot.project.id, createdAt=now,
+                   inputSnapshot=inputs, inputFingerprint=inputs.fingerprint(), adapterParameters=parameters,
+                   execution=self._execution('video', parameters, config), adoptionPolicy='candidate_only',
+                   originItemId=payload.originItemId, previousJobId=payload.previousJobId,
+                   **({'agentRunId': agent_origin[0], 'agentCallId': agent_origin[1]} if agent_origin else {}))
+
     def prepare(self, command, *, session=None, source='ui', agent_origin=None):
         replay = self.projects.replay(command)
         if replay is not None:
@@ -694,16 +787,16 @@ class CreationGeneration(GenerationRuntime):
         voice_spec = next((spec for spec in initial.generationSpecs if spec.id == command.payload.specId), None)
         capability_identity = None
         capability_failure = None
-        if voice_spec is not None and voice_spec.modelConfigId:
+        if not command.payload.sourceDraftJobId and voice_spec is not None and voice_spec.modelConfigId:
             try:
-                capability_config = self.configs.resolve(str(voice_spec.modelConfigId), 'agent' if voice_spec.kind == 'text' else voice_spec.kind)
+                capability_config = self.configs.resolve(str(voice_spec.modelConfigId), 'agent' if voice_spec.kind == 'text' else voice_spec.kind, require_running=True)
                 capability_identity = self.availability.prepare(capability_config)
             except ProjectError as error:
                 capability_failure = error
         voice_config, voice_failure = None, None
         if voice_spec is not None and voice_spec.kind == 'audio' and voice_spec.parameters.creationType == 'audio':
             try:
-                voice_config = self.configs.resolve(str(voice_spec.modelConfigId), 'audio')
+                voice_config = self.configs.resolve(str(voice_spec.modelConfigId), 'audio', require_running=True)
                 public = ModelConfigPublic.from_service(voice_config, input_rules(voice_config))
                 prepared_spec, references = current_generation_inputs(initial, voice_spec, public.inputRules)
                 validate_generation(prepared_spec, public, references)
@@ -720,6 +813,15 @@ class CreationGeneration(GenerationRuntime):
                 if previous is None or previous.inputSnapshot.spec.id != command.payload.specId:
                     raise ContractError('invalid_input', '新尝试必须关联同一生成配置的原任务。', command.payload.previousJobId)
             origin = command.payload.originItemId
+            if command.payload.sourceDraftJobId:
+                owners = {item.id for item in before.canvasItems if item.binding.role == 'generation'
+                          and item.binding.objectRef.id == command.payload.specId}
+                if origin and origin not in owners:
+                    raise ContractError('runninghub_draft', '请选择该节点已成功生成的 RunningHub 480P 样片。', origin)
+                for owner_id in owners:
+                    CreationCanvas._editable(data, owner_id)
+                job = self._finalize_draft(before, command, agent_origin)
+                return ProjectSnapshot.model_validate({**data, 'jobs': [*data['jobs'], job]})
             material = None
             if origin:
                 item = CreationCanvas._editable(data, origin)
@@ -742,7 +844,7 @@ class CreationGeneration(GenerationRuntime):
             intermediate = ProjectSnapshot.model_validate(data)
             spec = next(s for s in intermediate.generationSpecs if s.id == old.id)
             records = {str(a.id): media_record(a) for a in before.assets}
-            config, _, effective_spec, _, stub, parameters, _ = self._validate_spec_submission(
+            config, _, effective_spec, resolved, stub, parameters, _ = self._validate_spec_submission(
                 intermediate,
                 spec,
                 records=records,
@@ -761,7 +863,7 @@ class CreationGeneration(GenerationRuntime):
                 check_availability=capability_identity is not None,
                 wrap_provider_validate=False,
             )
-            job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config)})
+            job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config, resolved)})
             data['jobs'].append(job.model_dump(mode='json'))
             return ProjectSnapshot.model_validate(data)
         return self.projects.commit(command, accept, session=session, source=source)
@@ -836,7 +938,7 @@ class CreationGeneration(GenerationRuntime):
         job = next(j for j in before.jobs if str(j.id) == task['id'])
         if job.status == 'succeeded':
             return
-        changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'providerRequestId', 'errorDetails', 'technicalCheck') if key in task}
+        changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'runningHubSucceededAt', 'providerRequestId', 'errorDetails', 'technicalCheck') if key in task}
         changes['adopted'] = task.get('adopted', job.adopted)
         if changes['status'] == 'cancelled' and job.cancelRequested:
             changes['remoteCancellation'] = ('unknown' if task.get('errorDetails') else 'requested') if task.get('externalTaskId') else 'not_requested'
@@ -936,7 +1038,7 @@ class CreationGeneration(GenerationRuntime):
                 except ContractError:
                     eligible = False
             try:
-                selected = self.configs.resolve(str(current_spec.modelConfigId), current_job.inputSnapshot.model.kind)
+                selected = self.configs.resolve(str(current_spec.modelConfigId), current_job.inputSnapshot.model.kind, require_running=True)
                 model = current_job.inputSnapshot.model
                 eligible = eligible and (selected['url'], selected['modelId'], selected['protocol'], selected.get('videoAdapter', 'auto')) == (model.url, model.modelId, model.protocol, model.videoAdapter)
             except ProjectError:
@@ -1034,8 +1136,16 @@ class CreationGeneration(GenerationRuntime):
         config = None
         if mode != 'local':
             try:
-                config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'])
+                config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
                 valid = (config['url'], config['modelId'], config['protocol'], config.get('videoAdapter', 'auto')) == (task['baseURL'], task['model'], task['protocol'], job.inputSnapshot.model.videoAdapter)
+                if valid and config['protocol'] == 'runninghub':
+                    valid = runninghub_matches(config, job)
+                if valid and job.inputSnapshot.spec.kind == 'image':
+                    if config['protocol'] == 'comfyui':
+                        from opendirector.integrations.comfyui import moss_sampling_matches
+                        valid = moss_sampling_matches(config, job.adapterParameters)
+                    else:
+                        valid = config.get('imageAdapter', {}).get('id') == job.adapterParameters.get('imageAdapterId')
                 if valid and job.inputSnapshot.spec.kind == 'audio' and job.inputSnapshot.spec.parameters.voiceSelection is not None:
                     from opendirector.domain.voices import voice_library_capabilities
                     capabilities = voice_library_capabilities(config)
@@ -1065,7 +1175,7 @@ class CreationGeneration(GenerationRuntime):
         if job and job.externalTaskId and (worker is None or worker.future.cancelled()) and job.status not in {'succeeded', 'cancelled'}:
             task = self.task(job)
             try:
-                config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'])
+                config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
                 if (config['url'], config['modelId'], config['protocol']) != (task['baseURL'], task['model'], task['protocol']):
                     raise ProjectError('原模型配置已变化，供应商取消未确认。', 409)
                 trace_token = MODEL_JOB_CONTEXT.set((str(project_id), str(job_id)))

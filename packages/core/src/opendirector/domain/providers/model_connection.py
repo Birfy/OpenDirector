@@ -9,11 +9,13 @@ def connection_fields(kind, connection_type='api', protocol=None, auth_mode=None
         raise ProjectError('无效的接入方式。')
     protocol = protocol or ('openai' if kind == 'agent' or connection_type == 'self_hosted' and kind not in {'video', 'vision'}
                             else 'vllm_omni' if connection_type == 'self_hosted' else 'volcengine')
-    allowed = {'agent': {'openai'}, 'image': {'openai', 'volcengine', 'vllm_omni_segmentation'},
-               'video': {'higgsfield_open', 'opendev_magi', 'bigmodel_video', 'happywan_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'volcengine', 'vllm_omni_segmentation', 'vllm_omni_depth', 'vllm_omni_bodies', 'comfyui'},
-               'audio': {'openai', 'volcengine', 'vllm_omni_music', 'vllm_omni_score'}, 'vision': {'vllm_omni'}}
+    allowed = {'agent': {'openai'}, 'image': {'openai', 'volcengine', 'vllm_omni_segmentation', 'comfyui'},
+               'video': {'higgsfield_open', 'opendev_magi', 'bigmodel_video', 'happywan_video', 'runninghub', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'volcengine', 'vllm_omni_segmentation', 'vllm_omni_depth', 'vllm_omni_bodies', 'comfyui'},
+               'audio': {'openai', 'volcengine', 'vllm_omni_music', 'vllm_omni_score', 'vllm_omni_asr'}, 'vision': {'vllm_omni'}}
     auth_mode = auth_mode or ('none' if connection_type == 'self_hosted' else 'bearer')
     proxy_mode = proxy_mode if proxy_mode is not None else 'system'
+    if protocol == 'runninghub' and (auth_mode != 'bearer' or connection_type != 'api'):
+        raise ProjectError('请选择 RunningHub 的可灵 4.5 Preview 及官方 API 地址。', 422, code='runninghub_model')
     if protocol not in allowed.get(kind, set()) or auth_mode not in {'bearer', 'none'} or proxy_mode not in {'system', 'direct'}:
         raise ProjectError('接口协议或鉴权方式与模型类别不兼容。')
     return {'connectionType': connection_type, 'protocol': protocol, 'authMode': auth_mode, 'proxyMode': proxy_mode}
@@ -35,3 +37,13 @@ def model_fields(url: str, model_id: str, api_key: str) -> dict:
     if len(api_key) > 8192 or any(ord(character) < 32 for character in api_key):
         raise ProjectError("API Key 格式无效。")
     return {"url": url, "modelId": model_id, "apiKey": api_key}
+
+
+def connection_key(url: str, api_key: str, auth_mode: str, existing: dict | None, *, require_key=True) -> str:
+    if auth_mode == 'none':
+        return ''
+    if api_key:
+        return api_key
+    if not existing or existing['url'] != url or (require_key and not existing['apiKey']):
+        raise ProjectError('请填写该服务的 API Key；新地址不能复用原地址的密钥。', code='model_key_required')
+    return existing['apiKey']

@@ -12,6 +12,7 @@ import pytest
 
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
+from opendirector.infrastructure.local_inference import LocalInferenceBackend
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector_api import agent
@@ -19,6 +20,20 @@ from opendirector_api.main import create_app
 
 
 pytestmark = pytest.mark.cpu
+
+
+def _backend(tmp_path, name):
+    """Give each app its own local-model manager root.
+
+    Since #759 one manager owns a local-model root at a time, so two apps that
+    model two backend instances in one test process need separate roots. The
+    project repository, which carries the agent lease, is still shared.
+    """
+    backend = LocalInferenceBackend(tmp_path)
+    backend.root = tmp_path / f'local-inference-{name}'
+    backend.runtime = backend.root / 'runtime'
+    backend.state_file = backend.root / 'local-models.json'
+    return backend
 
 
 def _start(store, project_id, path, session):
@@ -121,8 +136,8 @@ def test_two_apps_sharing_a_repository_cannot_run_overlapping_turns(tmp_path, mo
     headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
     project_id = str(uuid4())
     first_store, second_store = LocalProjects(tmp_path), LocalProjects(tmp_path)
-    with TestClient(create_app(first_store), headers=headers) as first, \
-            TestClient(create_app(second_store), headers=headers) as second:
+    with TestClient(create_app(first_store, local_inference_backend=_backend(tmp_path, 'first')), headers=headers) as first, \
+            TestClient(create_app(second_store, local_inference_backend=_backend(tmp_path, 'second')), headers=headers) as second:
         path = _open_project(first, project_id)
         conversation = first.get(path).json()['conversationId']
         first_turn, second_turn = str(uuid4()), str(uuid4())
@@ -252,8 +267,8 @@ def test_losing_the_agent_lease_stops_the_old_turn_and_rejects_its_finish(tmp_pa
     headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
     project_id = str(uuid4())
     first_store, second_store = LocalProjects(tmp_path), LocalProjects(tmp_path)
-    with TestClient(create_app(first_store), headers=headers) as first, \
-            TestClient(create_app(second_store), headers=headers) as second:
+    with TestClient(create_app(first_store, local_inference_backend=_backend(tmp_path, 'first')), headers=headers) as first, \
+            TestClient(create_app(second_store, local_inference_backend=_backend(tmp_path, 'second')), headers=headers) as second:
         path = _open_project(first, project_id)
         conversation = first.get(path).json()['conversationId']
         first_turn, second_turn = str(uuid4()), str(uuid4())
@@ -501,7 +516,187 @@ def test_refused_start_does_not_supersede_the_running_turn(tmp_path):
         _start(second, project_id, path, refused)
     assert error.value.code == 'agent_turn_active'
     with first.transaction() as db:
-        assert not first.agent_session_superseded(db, running)
+        assert not first.agent_session_superseded(db, project_id, running)
     # Its lease can still be recovered, and it still owns its finish.
     _expire_agent_lease(first, project_id)
     assert CreationProjects(first).renew_agent_turn_lease(project_id, running, path) is True
+
+
+def _owner_rows(store):
+    with store.transaction() as db:
+        return [tuple(row) for row in db.execute('SELECT project_id, id FROM agent_turn_owners')]
+
+
+def test_lease_fencing_state_stays_bounded_across_many_turns(tmp_path):
+    project_id, other_id = str(uuid4()), str(uuid4())
+    store = LocalProjects(tmp_path)
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}
+    with TestClient(create_app(store), headers=headers) as client:
+        _open_project(client, project_id)
+        _open_project(client, other_id, name='Other')
+    directory = tmp_path / 'projects' / 'Mutex'
+    sessions = [str(uuid4()) for _ in range(40)]
+    for session in sessions:
+        _start(store, project_id, directory, session)
+        store.release_agent_session(session)
+        assert len(_owner_rows(store)) == 1
+    other_session = str(uuid4())
+    _start(store, other_id, directory, other_session)
+    assert len(_owner_rows(store)) == 2
+    with store.transaction() as db:
+        assert db.execute("SELECT 1 FROM sqlite_master WHERE name='agent_turn_sessions'").fetchone() is None
+        # Every earlier turn stays fenced; only the latest admitted one is current.
+        for old in sessions[:-1]:
+            assert store.agent_session_superseded(db, project_id, old)
+        assert not store.agent_session_superseded(db, project_id, sessions[-1])
+    projects = CreationProjects(store)
+    store.release_agent_session(sessions[-1])
+    assert projects.renew_agent_turn_lease(UUID(project_id), sessions[0], directory) is False
+    assert projects.renew_agent_turn_lease(UUID(project_id), sessions[-1], directory) is True
+
+
+def test_upgrade_from_the_previous_history_table_keeps_new_turns_working(tmp_path):
+    import sqlite3
+    project_id = str(uuid4())
+    store = LocalProjects(tmp_path)
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}
+    with TestClient(create_app(store), headers=headers) as client:
+        _open_project(client, project_id)
+    # A catalog written by the earlier revision of this branch.
+    with sqlite3.connect(store.database) as db:
+        db.execute('CREATE TABLE IF NOT EXISTS agent_turn_sessions ('
+                   'id TEXT PRIMARY KEY, project_id TEXT NOT NULL, superseded INTEGER NOT NULL DEFAULT 0)')
+        db.execute("INSERT OR REPLACE INTO agent_turn_sessions VALUES ('agent:legacy', ?, 0)", (project_id,))
+    upgraded = LocalProjects(tmp_path)
+    directory = next(p for p in (tmp_path / 'projects').iterdir() if p.is_dir())
+    session = str(uuid4())
+    _start(upgraded, project_id, directory, session)
+    with upgraded.transaction() as db:
+        assert not upgraded.agent_session_superseded(db, project_id, session)
+        # Turns recorded only in the old table are not resurrected as owners.
+        assert upgraded.agent_session_superseded(db, project_id, str(uuid4()))
+
+
+def test_rejected_idle_message_is_neither_persisted_nor_run_later(tmp_path, monkeypatch):
+    calls = []
+
+    async def stream(self, run):
+        calls.append(run.turn_id)
+        yield {'type': 'delta', 'text': '回复'}
+
+    _mock_runtime(monkeypatch, stream)
+    session = str(uuid4())
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+    project_id = str(uuid4())
+    first_store, second_store = LocalProjects(tmp_path), LocalProjects(tmp_path)
+    with TestClient(create_app(first_store, local_inference_backend=_backend(tmp_path, 'first')), headers=headers) as first, \
+            TestClient(create_app(second_store, local_inference_backend=_backend(tmp_path, 'second')), headers=headers) as second:
+        path = _open_project(first, project_id)
+        conversation = first.get(path).json()['conversationId']
+        directory = next(p for p in (tmp_path / 'projects').iterdir() if p.is_dir())
+        # Another backend takes the project after this request checked it was idle,
+        # but before the request accepts its message.
+        winner = str(uuid4())
+        original = agent.Conversations.queue_and_dispatch
+
+        def racing(self, *args, **kwargs):
+            _start(second_store, project_id, directory, winner)
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(agent.Conversations, 'queue_and_dispatch', racing)
+        rejected_id = str(uuid4())
+        refused = first.post(path + '/messages', json={
+            'id': rejected_id, 'runtime': 'default', 'conversationId': conversation, 'text': '被拒绝的消息'})
+        assert refused.status_code == 409, refused.text
+        assert refused.json().get('code') == 'agent_turn_active'
+        disk = directory / 'agent-runs' / 'conversation.json'
+        stored = json.loads(disk.read_text(encoding='utf-8'))['messages'] if disk.exists() else []
+        assert rejected_id not in [item['id'] for item in stored]
+        assert not any(item.get('status') == 'queued' for item in stored)
+        # The winning backend finishes and releases the project.
+        second_store.release_agent_session(winner)
+        monkeypatch.setattr(agent.Conversations, 'queue_and_dispatch', original)
+        later = first.post(path + '/messages', json={
+            'id': str(uuid4()), 'runtime': 'default', 'conversationId': conversation, 'text': '之后的消息'})
+        assert later.status_code == 200, later.text
+        saved = first.get(path).json()['messages']
+        assert '被拒绝的消息' not in [item['text'] for item in saved]
+        assert UUID(rejected_id) not in calls
+
+
+def test_idle_message_still_starts_behind_a_stranded_queued_message(tmp_path, monkeypatch):
+    async def stream(self, run):
+        yield {'type': 'delta', 'text': '回复'}
+
+    _mock_runtime(monkeypatch, stream)
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}
+    project_id = str(uuid4())
+    store = LocalProjects(tmp_path)
+    with TestClient(create_app(store), headers=headers) as client:
+        path = _open_project(client, project_id)
+        conversation = client.get(path).json()['conversationId']
+        conversations = agent.Conversations(CreationProjects(store))
+        stranded = str(uuid4())
+        conversations.queue(UUID(project_id), headers['X-OpenDirector-Session'], {
+            'id': stranded, 'role': 'user', 'text': '滞留的消息', 'runtime': 'default'}, UUID(conversation))
+        response = client.post(path + '/messages', json={
+            'id': str(uuid4()), 'runtime': 'default', 'conversationId': conversation, 'text': '新消息'})
+        assert response.status_code == 200, response.text
+        users = [item['text'] for item in client.get(path).json()['messages'] if item['role'] == 'user']
+        assert users[0] == '滞留的消息'
+
+
+
+
+def test_delayed_successor_does_not_start_after_another_backend_took_over(tmp_path, monkeypatch):
+    lease = 3
+    first_started, finish_first, successor_preparing = threading.Event(), threading.Event(), threading.Event()
+    launched = []
+
+    async def stream(self, run):
+        launched.append(str(run.turn_id))
+        if len(launched) == 1:
+            first_started.set()
+            await asyncio.to_thread(finish_first.wait, 10)
+        yield {'type': 'delta', 'text': '回复'}
+
+    _mock_runtime(monkeypatch, stream)
+    monkeypatch.setattr(LocalProjects, 'LEASE_SECONDS', lease)
+    session = str(uuid4())
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+    project_id = str(uuid4())
+    first_store, second_store = LocalProjects(tmp_path), LocalProjects(tmp_path)
+    first_turn, queued_turn, other_turn = str(uuid4()), str(uuid4()), str(uuid4())
+    armed = {'on': False}
+
+    async def skills_hook(*args):
+        if armed['on'] and not successor_preparing.is_set():
+            successor_preparing.set()
+            # Successor preparation outlives the lease dispatch granted it.
+            await asyncio.sleep(lease + 1)
+        return []
+
+    monkeypatch.setattr(agent, 'skills', skills_hook)
+    with TestClient(create_app(first_store, local_inference_backend=_backend(tmp_path, 'first')), headers=headers) as first, \
+            TestClient(create_app(second_store, local_inference_backend=_backend(tmp_path, 'second')), headers=headers) as second:
+        path = _open_project(first, project_id)
+        conversation = first.get(path).json()['conversationId']
+        with ThreadPoolExecutor() as pool:
+            pending = pool.submit(first.post, path + '/turns', json={
+                'id': first_turn, 'runtime': 'default', 'conversationId': conversation, 'text': '先发'})
+            assert first_started.wait(5)
+            queued = first.post(path + '/messages', json={
+                'id': queued_turn, 'runtime': 'default', 'conversationId': conversation, 'text': '排队'})
+            assert queued.status_code == 202, queued.text
+            armed['on'] = True
+            finish_first.set()
+            assert successor_preparing.wait(5)
+            time.sleep(lease + 0.5)
+            # The successor is still preparing past its lease; another backend takes over.
+            assert second.post(f'/api/creation/projects/{project_id}/open').status_code == 200
+            other = pool.submit(second.post, path + '/turns', json={
+                'id': other_turn, 'runtime': 'default', 'conversationId': conversation, 'text': '另一后端'})
+            assert other.result(timeout=10).status_code == 200, 'takeover: ' + other.result(timeout=10).text
+            assert pending.result(timeout=20).status_code == 200
+        assert queued_turn not in launched, 'the delayed successor launched its runtime after the takeover'
+        assert other_turn in launched
