@@ -66,7 +66,8 @@ def _trace_placeholder(mime: str, encoded: str) -> str:
 def summarize_traced_payload(value: object) -> object:
     """Replace data-URI media in a traced payload. The live request is left unchanged."""
     if isinstance(value, str):
-        if "data:" not in value or ";base64," not in value:
+        # Use the same case-insensitive rule as the matcher below.
+        if _DATA_URI_START.search(value) is None:
             return value
         parts: list[str] = []
         position = 0

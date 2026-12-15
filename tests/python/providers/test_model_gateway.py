@@ -582,3 +582,64 @@ def test_trace_summary_stops_after_a_padded_data_uri():
             assert wrapped.split('\n')[-1].endswith('=')
             assert summarize_traced_payload('see ' + 'data:image/png;base64,' + wrapped + '\n' + identifier + '\nend') \
                 == 'see ' + placeholder + '\n' + identifier + '\nend'
+
+
+@pytest.mark.parametrize('marker', [
+    'DATA:IMAGE/PNG;BASE64,',
+    'Data:image/png;Base64,',
+    'data:IMAGE/PNG;Base64,',
+    'DATA:image/png;base64,',
+])
+def test_trace_summary_matches_data_uri_markers_regardless_of_case(marker):
+    import base64
+    import hashlib
+
+    from opendirector.agent.model_gateway import summarize_traced_payload
+
+    raw = b'\x89PNG' + b'y' * 300
+    encoded = base64.b64encode(raw).decode()
+    mime = marker[len('data:'):marker.index(';')]
+    placeholder = f'data:{mime};base64,{{bytes={len(raw)},sha256={hashlib.sha256(raw).hexdigest()}}}'
+    # Embedded in older trace text, and as a whole value.
+    assert summarize_traced_payload('tool result: ' + marker + encoded + ' done') \
+        == 'tool result: ' + placeholder + ' done'
+    summary = {'mime': mime, 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+    assert summarize_traced_payload({'image_url': {'url': marker + encoded}}) \
+        == {'image_url': {'url': summary}}
+    assert summarize_traced_payload([marker + encoded, 'plain text']) == [summary, 'plain text']
+    assert summarize_traced_payload(marker + encoded) == {
+        'mime': mime, 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+
+
+def test_mixed_case_data_uri_is_summarized_in_the_trace_but_sent_unchanged(tmp_path):
+    import base64
+    import hashlib
+
+    raw = b'\x89PNG' + b'z' * 3000
+    uri = 'DATA:IMAGE/PNG;BASE64,' + base64.b64encode(raw).decode()
+    text = 'Attached media from tool result:\n' + uri
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(json.loads(request.content.decode('utf-8')))
+        return httpx.Response(200, headers={'content-type': 'application/json'},
+                              json={'choices': [{'message': {'content': 'ok'}}]})
+
+    async def run():
+        async with gateway_server(tmp_path, handler) as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with client.stream('POST', url, headers={'Authorization': 'Bearer local-token'},
+                                         json={'messages': [{'role': 'user', 'content': text}]}) as response:
+                    assert response.status_code == 200
+                    await response.aread()
+
+    asyncio.run(run())
+    assert [item['messages'][0]['content'] for item in seen] == [text]
+
+    logged = [row for row in records(tmp_path) if row['event'] == 'model.request']
+    assert len(logged) == 1
+    assert logged[0]['payload']['messages'][0]['content'] == (
+        'Attached media from tool result:\n'
+        f'data:IMAGE/PNG;base64,{{bytes={len(raw)},sha256={hashlib.sha256(raw).hexdigest()}}}')
+    dumped = (tmp_path / 'model.jsonl').read_text()
+    assert uri not in dumped and base64.b64encode(raw).decode() not in dumped
