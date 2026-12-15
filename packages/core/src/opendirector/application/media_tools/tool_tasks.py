@@ -14,6 +14,7 @@ from uuid import UUID, uuid5
 from PIL import Image
 
 from opendirector.application.media_tools.tool_operations import TOOLS, Source, ToolContext, select_image_objects
+from opendirector.application.providers.tool_models import tool_model_setup
 from opendirector.application.providers.model_availability import ModelAvailability, tool_request
 from opendirector.application.media_tools.tool_image_inputs import image_execution, image_request_parameters, local_image_resize, validate_image_sources
 from opendirector.domain.providers.capabilities import LABELS
@@ -43,10 +44,12 @@ def _model_label(config):
 
 
 def output_item_id(task, index, kind):
+    canvas = task.get('canvas') or {}
+    if task.get('tool') == 'audio-transcribe' and canvas.get('targetKind') == 'text' and index > 0:
+        return None
     outputs = task.get('outputs', [])
     if index < len(outputs) and outputs[index].get('canvasItemId'):
         return outputs[index]['canvasItemId']
-    canvas = task.get('canvas') or {}
     if index == 0 and canvas.get('targetNodeId') and canvas.get('targetKind') == kind:
         return canvas['targetNodeId']
     return str(uuid5(UUID(task['id']), f'canvas-output-{index}'))
@@ -57,6 +60,7 @@ class ToolTasks(ToolTaskLifecycle):
         self.store, self.configs, self.assets = store, configs, assets
         self.transport, self.poll_interval = transport, poll_interval
         self.jobs: dict[tuple[str, str], asyncio.Task] = {}
+        self.model_jobs = {}
         self.limit = asyncio.Semaphore(concurrency)
         self.projects = projects
         self.availability = availability or ModelAvailability(configs)
@@ -73,8 +77,26 @@ class ToolTasks(ToolTaskLifecycle):
                 served.setdefault(capability, []).append(config)
         return served
 
+    def _transcription_candidates(self, configs):
+        candidates = []
+        for config in configs:
+            try:
+                managed = self.configs.running_check(config['id']) is not None
+            except ProjectError as error:
+                if error.code != 'local_model_stopped':
+                    raise
+                continue
+            private = self.configs.resolve(config['id'], config['kind'])
+            decision = self.availability.decision(private, tool_request(private, 'audio.transcribe'))
+            if decision['status'] != 'unavailable':
+                candidates.append(dict(config, availability=decision, ready=managed or decision['status'] == 'available'))
+        return sorted(candidates, key=lambda item: not item['ready'])
+
     def catalog(self):
         served = self.providers()
+        transcription = self._transcription_candidates(served.pop('audio.transcribe', []))
+        if transcription:
+            served['audio.transcribe'] = transcription
         tools = []
         for spec in TOOLS.values():
             needs = spec.requires({})
@@ -89,6 +111,9 @@ class ToolTasks(ToolTaskLifecycle):
             for capability, choices in entry['models'].items():
                 for choice in choices:
                     config = next(item for item in served[capability] if item['id'] == choice['id'])
+                    if capability == 'audio.transcribe':
+                        choice.update(ready=config['ready'], availability=config['availability'])
+                        continue
                     private = self.configs.resolve(config['id'], config['kind'])
                     request = tool_request(private, capability)
                     if request:
@@ -107,16 +132,19 @@ class ToolTasks(ToolTaskLifecycle):
         selection = {'available': 'image.segment' in served}
         if not selection['available']:
             selection['reason'] = '接入图像分割模型后可自动识别选区；仍可手动画选区。'
-        return {'capabilities': {item: [{'id': config['id'], 'label': _model_label(config)} for config in configs]
+        return {'modelSetup': tool_model_setup(served),
+                'capabilities': {item: [{'id': config['id'], 'label': _model_label(config)} for config in configs]
                                  for item, configs in served.items()}, 'tools': tools, 'selectionPreview': selection,
                 'availabilityRevision': self.availability.list()['revision']}
 
     def _model(self, capability, chosen):
         candidates = self.providers().get(capability, [])
+        if capability == 'audio.transcribe' and not chosen:
+            candidates = self._transcription_candidates(candidates)
         public = next((item for item in candidates if item['id'] == chosen), None) if chosen else (candidates[0] if candidates else None)
         if public is None:
             raise MissingToolModelError(capability)
-        config = self.configs.resolve(public['id'], public['kind'])
+        config = self.configs.resolve(public['id'], public['kind'], require_running=True)
         return config, adapter_for(config, self.transport, self.poll_interval)
 
     async def selection_preview(self, project_id, value, session):
@@ -175,13 +203,12 @@ class ToolTasks(ToolTaskLifecycle):
         return folder
 
     def _directory(self, project_id, session=None):
-        with self.store.transaction() as db:
-            self.projects._recover()
-            path, manifest = self.projects._find(db, project_id)
-            self.projects._current(db, project_id, path, manifest)
-            if session is not None:
+        path, manifest = self.projects._published_manifest(project_id)
+        self.projects._current(None, project_id, path, manifest)
+        if session is not None:
+            with self.store.lease_db_read() as db:
                 self.projects._lease(db, project_id, path, session)
-            return path
+        return path
 
     def _read_directory(self, project_id):
         path, manifest = self.projects._published_manifest(project_id)
@@ -196,7 +223,7 @@ class ToolTasks(ToolTaskLifecycle):
     def placement(self, project_id, task_id, state, session, *, policy="if_current"):
         # Serialize acknowledgement with task writes/project moves. This never
         # adopts a GenerationSpec result or changes a terminal execution state.
-        with self.store.transaction():
+        with self.projects._tool_lock(project_id):
             self._directory(project_id, session)
             task = self.get(project_id, task_id)
             if task['status'] in {'failed', 'cancelled', 'interrupted'} and state == 'unplaced':
@@ -210,20 +237,29 @@ class ToolTasks(ToolTaskLifecycle):
             if state == 'placed':
                 from .creation_tool_drafts import publish_outputs
                 state = publish_outputs(self, task, session, policy)
-            return self._change(project_id, task_id, {'placement': state, 'outputs': task['outputs']})
+                return self._change(project_id, task_id, {'placement': state, 'outputs': task['outputs']})
+            return self._change(project_id, task_id, {'placement': state, 'outputs': task['outputs']}, session=session)
 
     def _settle_terminal(self, project_id, task_id, session=None):
         # An accepted tool's canvas target remains visible as the place where
         # the attempt failed. Only settle result placement in the ledger.
-        with self.store.transaction():
+        with self.projects._tool_lock(project_id):
             directory = self._directory(project_id, session)
             task = gateway().read_json(gateway().child(self._folder(directory), task_id + '.json'))
             if task['status'] in {'failed', 'cancelled', 'interrupted'} and task.get('placement') == 'pending':
-                task = self._change(project_id, task_id, {'placement': 'unplaced'})
+                task = self._change(project_id, task_id, {'placement': 'unplaced'}, session=session)
             return task
 
     def _write(self, directory, task):
         gateway().write_json(gateway().child(self._folder(directory), task['id'] + '.json'), task)
+
+    def _write_with_lease(self, directory, task, session=None):
+        if session is not None:
+            with self.store.lease_db_write() as db:
+                self.projects._lease(db, task['projectId'], directory, session)
+                self._write(directory, task)
+            return
+        self._write(directory, task)
 
     def get(self, project_id, task_id, session=None):
         identifier(project_id)
@@ -241,6 +277,13 @@ class ToolTasks(ToolTaskLifecycle):
         for index, output in enumerate(task.get('outputs', [])):
             # Canvas items and assets occupy different project identities.
             output.setdefault('canvasItemId', output_item_id(task, index, output['kind']))
+        if task['status'] == 'succeeded' and task.get('tool') in {
+                'video-matting', 'video-depth-capture', 'video-structure-reference', 'video-mask-composite', 'video-blockout'}:
+            task['videoRole'] = 'other'
+            if task['tool'] == 'video-matting' and task['parameters'].get('background') == 'mask':
+                task['videoRole'] = 'mask'
+            elif task['tool'] == 'video-depth-capture':
+                task['videoRole'] = 'depth'
         if 'sourceFingerprint' not in task and task.get('sourceAssetIds'):
             records = self.assets._records(path.parent.parent, project_id)
             source = records.get(task['sourceAssetIds'][0], {})
@@ -252,7 +295,7 @@ class ToolTasks(ToolTaskLifecycle):
     def _prepare(self, project_id, value, session):
         # Snapshot validation and accepted ledger publication share the project
         # lock. A source cannot be replaced between checking and acceptance.
-        with self.store.transaction():
+        with self.projects._tool_lock(project_id):
             initial = self._prepare_locked(project_id, value, session, inspect=True)
         if isinstance(initial, tuple):
             return initial  # A replay does not query or reaccept its frozen job.
@@ -267,7 +310,7 @@ class ToolTasks(ToolTaskLifecycle):
         selected = {capability: config for capability, config in initial.items()
                     if tool_request(config, capability) is not None}
         prepared = dict(zip(selected, self.availability.prepare_many(selected.values()), strict=True))
-        with self.store.transaction():
+        with self.projects._tool_lock(project_id), self.projects._publication_lock(project_id):
             return self._prepare_locked(project_id, value, session, prepared=prepared)
 
     def _prepare_locked(self, project_id, value, session, *, inspect=False, prepared=None):
@@ -296,6 +339,10 @@ class ToolTasks(ToolTaskLifecycle):
         source_ids = [identifier(str(item)) for item in value.get('sourceAssetIds') or []]
         if not source_ids or len(source_ids) > MAX_SOURCES or len(set(source_ids)) != len(source_ids):
             raise ProjectError('请提供 1–20 个不重复的来源素材。', 422)
+        if spec.source_count is not None and len(source_ids) != spec.source_count:
+            message = ('遮罩合成需要按顺序提供内容视频和遮罩视频。' if spec.id == 'video-mask-composite'
+                       else f'「{spec.id}」需要且只需要一个来源视频。')
+            raise ProjectError(message, 422, code='tool_source_count')
         directory = self._directory(project_id, session)
         path = gateway().child(self._folder(directory), task_id + '.json')
         if path.is_file():
@@ -316,7 +363,11 @@ class ToolTasks(ToolTaskLifecycle):
         if spec.sources == ('image',):
             validate_image_sources(spec.id, [records[asset_id] for asset_id in source_ids])
         if records[source_ids[0]]['kind'] not in spec.sources:
+            if spec.source_count is not None:
+                raise ProjectError('来源素材类型与工具不匹配。', 422, code='tool_source_kind')
             raise ProjectError('来源素材类型与工具不匹配。', 422)
+        if spec.source_count is not None and any(records[asset_id]['kind'] not in spec.sources for asset_id in source_ids):
+            raise ProjectError('来源素材类型与工具不匹配。', 422, code='tool_source_kind')
         if mask_id and records[mask_id]['kind'] != 'image':
             raise ProjectError('选区必须是图片。', 422)
         if annotation_id and records[annotation_id]['kind'] != 'image':
@@ -397,7 +448,7 @@ class ToolTasks(ToolTaskLifecycle):
             task.update(imageExecutionPolicy=image_policy, imageExecution=image_plan)
         if video_plan is not None:
             task['videoExecution'] = video_plan
-        self._write(directory, task)
+        self._write_with_lease(directory, task, session=session)
         return task, directory, records
 
     async def submit(self, project_id, value, session):
@@ -409,7 +460,12 @@ class ToolTasks(ToolTaskLifecycle):
                 if records is not None and key not in self.jobs:
                     job = asyncio.create_task(self._run(task, directory, records))
                     self.jobs[key] = job
-                    job.add_done_callback(lambda done: self.jobs.pop(key, None) if self.jobs.get(key) is done else None)
+                    self.model_jobs[key] = set(task['modelConfigIds'].values())
+                    def finished(done):
+                        if self.jobs.get(key) is done:
+                            self.jobs.pop(key, None)
+                            self.model_jobs.pop(key, None)
+                    job.add_done_callback(finished)
                 return task
             finally:
                 self.accepting.discard(key)
@@ -424,7 +480,7 @@ class ToolTasks(ToolTaskLifecycle):
 
     async def _update(self, directory, task, **changes):
         def save():
-            with self.store.transaction():
+            with self.projects._tool_lock(task['projectId']):
                 current = self.get(task['projectId'], task['id'])
                 if current['status'] in {'succeeded', 'failed', 'cancelled', 'interrupted'} and changes.get('status') in ACTIVE:
                     return current
@@ -522,6 +578,10 @@ class ToolTasks(ToolTaskLifecycle):
                     config, adapter = frozen_model('video.body_capture')
                     return await self._model_call(task, 'video.body_capture', lambda _: adapter.bodies(config, request))
 
+                async def transcription_model(request):
+                    config, adapter = frozen_model('audio.transcribe')
+                    return await self._model_call(task, 'audio.transcribe', lambda _: adapter.transcribe(config, request))
+
                 keeps_layout, edit_max_images = True, 1
                 if 'image.edit' in task['requires']:
                     _, painter = frozen_model('image.edit')
@@ -545,7 +605,7 @@ class ToolTasks(ToolTaskLifecycle):
                                       annotation=annotation, edit_max_images=edit_max_images,
                                       native_mask=task.get('imageExecutionPolicy') is not None and task.get('imageExecution', {}).get('mode') == 'native_mask',
                                       segment_available='image.segment' in task['requires'], depth_model=depth_model,
-                                      camera_model=camera_model, body_model=body_model)
+                                      camera_model=camera_model, body_model=body_model, transcription_model=transcription_model)
                 outputs = await spec.recipe(context)
                 # Preserve already-produced bytes even if cancellation arrives
                 # during registration. Each asset is checkpointed independently.

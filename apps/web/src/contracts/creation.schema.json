@@ -774,7 +774,7 @@
           "prompt": {
             "anyOf": [
               {
-                "maxLength": 20000,
+                "maxLength": 52000,
                 "type": "string"
               },
               {
@@ -1367,6 +1367,26 @@
             "description": "Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.",
             "title": "Subtitleassetid"
           },
+          "generateSubtitles": {
+            "default": true,
+            "description": "Whether the accepted dubbing requested a target-language subtitle file.",
+            "title": "Generatesubtitles",
+            "type": "boolean"
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Public video link the provider fetched when the job was accepted.",
+            "title": "Videourl"
+          },
           "creationType": {
             "default": "audio",
             "description": "Speech or music creation mode.",
@@ -1825,6 +1845,26 @@
             "default": null,
             "description": "Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.",
             "title": "Subtitleassetid"
+          },
+          "generateSubtitles": {
+            "default": true,
+            "description": "Dubbing: return a target-language subtitle file with the dubbed video.",
+            "title": "Generatesubtitles",
+            "type": "boolean"
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Public http(s) video the provider fetches; replaces a locally uploaded video and needs no storage.",
+            "title": "Videourl"
           }
         },
         "title": "AudioParameters",
@@ -2341,7 +2381,7 @@
               }
             ],
             "default": null,
-            "description": "Use parent-relative coordinates by default, or canvas for absolute coordinates.",
+            "description": "Use canvas for absolute coordinates or parent for group-relative coordinates. An explicit choice is required when creating a child item in a group.",
             "title": "Positionspace"
           },
           "spec": {
@@ -3376,7 +3416,7 @@
               }
             ],
             "default": null,
-            "description": "Use parent-relative coordinates by default, or canvas for absolute coordinates.",
+            "description": "Use canvas for absolute coordinates or parent for group-relative coordinates. An explicit choice is required when creating a child item in a group.",
             "title": "Positionspace"
           },
           "itemId": {
@@ -3414,7 +3454,7 @@
               }
             ],
             "default": null,
-            "description": "Use parent-relative coordinates by default, or canvas for absolute coordinates.",
+            "description": "Use canvas for absolute coordinates or parent for group-relative coordinates. An explicit choice is required when creating a child item in a group.",
             "title": "Positionspace"
           }
         },
@@ -3478,7 +3518,7 @@
               }
             ],
             "default": null,
-            "description": "Use parent-relative coordinates by default, or canvas for absolute coordinates.",
+            "description": "Use canvas for absolute coordinates or parent for group-relative coordinates. An explicit choice is required when creating a child item in a group.",
             "title": "Positionspace"
           },
           "itemId": {
@@ -3830,7 +3870,7 @@
               }
             ],
             "default": null,
-            "description": "Use parent-relative coordinates by default, or canvas for absolute coordinates.",
+            "description": "Use canvas for absolute coordinates or parent for group-relative coordinates. An explicit choice is required when creating a child item in a group.",
             "title": "Positionspace"
           },
           "item": {
@@ -4754,6 +4794,7 @@
               "timeline_bundled_font_fingerprint",
               "timeline_bundled_font_unavailable",
               "invalid_input",
+              "canvas_position_space_required",
               "revision_conflict",
               "version_required",
               "role_restricted",
@@ -4765,6 +4806,7 @@
               "reference_invalid",
               "result_not_adoptable",
               "image_quality_unsupported",
+              "h3_timeline_guides_source_limit",
               "keyframe_unsupported",
               "keyframe_mode",
               "keyframe_kind",
@@ -4778,6 +4820,15 @@
               "bigmodel_video_frames",
               "bigmodel_video_prompt",
               "bigmodel_video_cancel",
+              "runninghub_model",
+              "runninghub_prompt",
+              "runninghub_aspect",
+              "runninghub_output",
+              "runninghub_frames",
+              "runninghub_cancel",
+              "runninghub_draft",
+              "runninghub_expired",
+              "runninghub_account",
               "kling_model",
               "kling_mode",
               "kling_image",
@@ -4834,6 +4885,8 @@
               "audio_subtitle_format",
               "audio_subtitle_order",
               "audio_subtitle_range",
+              "audio_subtitle_source",
+              "audio_video_source",
               "audio_voice_scope",
               "audio_output_video_scope",
               "seed_audio_storage",
@@ -5134,6 +5187,8 @@
                 "generationSpec.restore": "#/$defs/SpecRestoreCommand",
                 "generationSpec.setPrompt": "#/$defs/SpecPromptCommand",
                 "generationSpec.update": "#/$defs/SpecUpdateCommand",
+                "group.assemble": "#/$defs/GroupAssembleCommand",
+                "group.configureAssembly": "#/$defs/GroupConfigureAssemblyCommand",
                 "group.publishRun": "#/$defs/GroupPublishRunCommand",
                 "group.saveRunPlan": "#/$defs/GroupSavePlanCommand",
                 "history.redo": "#/$defs/HistoryRedoCommand",
@@ -5234,6 +5289,12 @@
               },
               {
                 "$ref": "#/$defs/TimelinePublishRenderCommand"
+              },
+              {
+                "$ref": "#/$defs/GroupConfigureAssemblyCommand"
+              },
+              {
+                "$ref": "#/$defs/GroupAssembleCommand"
               },
               {
                 "$ref": "#/$defs/PipelineStartCommand"
@@ -7017,6 +7078,20 @@
             "title": "Originitemid",
             "x-version-object-type": "canvas_item"
           },
+          "sourceDraftJobId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Finalize a successful RunningHub 480P job of this spec within 14 days. Uses the original inputs and returns a 1080P candidate.",
+            "title": "Sourcedraftjobid"
+          },
           "previousJobId": {
             "anyOf": [
               {
@@ -7126,6 +7201,93 @@
           "payload"
         ],
         "title": "GenerationSubmitCommand",
+        "type": "object"
+      },
+      "GroupAssemble": {
+        "additionalProperties": false,
+        "properties": {
+          "groupId": {
+            "description": "Canvas group with a saved assembly recipe. Include the timeline node, its editor document, and any existing output node in expectedVersions.",
+            "format": "uuid",
+            "title": "Groupid",
+            "type": "string"
+          },
+          "jobIds": {
+            "description": "Completed jobs selected for this run.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Jobids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groupId",
+          "jobIds"
+        ],
+        "title": "GroupAssemble",
+        "type": "object"
+      },
+      "GroupAssembleCommand": {
+        "additionalProperties": false,
+        "description": "Assemble and publish the completed jobs from a canvas group.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "group.assemble",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/GroupAssemble",
+            "description": "Assemble and publish the completed jobs from a canvas group."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "GroupAssembleCommand",
         "type": "object"
       },
       "GroupAssembly": {
@@ -7418,6 +7580,108 @@
         "title": "GroupCanvasItem",
         "type": "object"
       },
+      "GroupConfigureAssembly": {
+        "additionalProperties": false,
+        "properties": {
+          "groupId": {
+            "description": "Canvas group receiving the assembly configuration.",
+            "format": "uuid",
+            "title": "Groupid",
+            "type": "string"
+          },
+          "assembly": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GroupAssembly"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Saved assembly recipe, or null to remove it. Edits keep confirmed guide requirements and step identities.",
+            "examples": [
+              {
+                "clips": [
+                  {
+                    "frameLimit": 118,
+                    "inFrame": 18,
+                    "itemId": "00000000-0000-0000-0000-000000000003",
+                    "outFrame": 118,
+                    "reverse": true
+                  }
+                ],
+                "outputItemId": "00000000-0000-0000-0000-000000000002",
+                "timelineItemId": "00000000-0000-0000-0000-000000000001"
+              }
+            ]
+          }
+        },
+        "required": [
+          "groupId",
+          "assembly"
+        ],
+        "title": "GroupConfigureAssembly",
+        "type": "object"
+      },
+      "GroupConfigureAssemblyCommand": {
+        "additionalProperties": false,
+        "description": "Save a canvas assembly plan for adopted segments and their timeline.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "group.configureAssembly",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/GroupConfigureAssembly",
+            "description": "Save a canvas assembly plan for adopted segments and their timeline."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "GroupConfigureAssemblyCommand",
+        "type": "object"
+      },
       "GroupPipelineScope": {
         "additionalProperties": false,
         "properties": {
@@ -7638,6 +7902,54 @@
           "payload"
         ],
         "title": "GroupSavePlanCommand",
+        "type": "object"
+      },
+      "H3Segment": {
+        "additionalProperties": false,
+        "properties": {
+          "guideReferenceId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Reference to the preceding raw generated video.",
+            "title": "Guidereferenceid"
+          },
+          "sourceFrames": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 359,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "maximum": 359,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Zero-based source frames placed at output frames 0 and 21, in order.",
+            "title": "Sourceframes"
+          }
+        },
+        "title": "H3Segment",
         "type": "object"
       },
       "HistoryRedoCommand": {
@@ -8995,6 +9307,20 @@
         "additionalProperties": false,
         "description": "Only creative inputs; layout, selection and credentials are excluded.",
         "properties": {
+          "sourceDraftJobId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Original RunningHub draft job used to produce this final video.",
+            "title": "Sourcedraftjobid"
+          },
           "spec": {
             "description": "Generation configuration for this operation.",
             "discriminator": {
@@ -9170,7 +9496,7 @@
           "externalTaskId": {
             "anyOf": [
               {
-                "maxLength": 200,
+                "maxLength": 256,
                 "minLength": 1,
                 "type": "string"
               },
@@ -9181,6 +9507,20 @@
             "default": null,
             "description": "Provider task ID for polling or recovery.",
             "title": "Externaltaskid"
+          },
+          "runningHubSucceededAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "First observed remote success, independent of media download and adoption.",
+            "title": "Runninghubsucceededat"
           },
           "providerRequestId": {
             "anyOf": [
@@ -10067,6 +10407,7 @@
               "video-compress",
               "video-structure-reference",
               "video-blockout",
+              "audio-transcribe",
               "extract-audio",
               "audio-separation",
               "video-trim",
@@ -10549,6 +10890,7 @@
               "bigmodel_video",
               "happywan_video",
               "kling_video",
+              "runninghub",
               "minimax_video_v2",
               "vllm_omni",
               "vllm_omni_segmentation",
@@ -10556,6 +10898,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -10664,6 +11007,12 @@
             "description": "Service preference; omitted defaults to automatic for self-hosted connections.",
             "title": "Capabilityautocheck"
           },
+          "storageReady": {
+            "default": true,
+            "description": "Whether object-storage credentials are complete for this connection.",
+            "title": "Storageready",
+            "type": "boolean"
+          },
           "availability": {
             "anyOf": [
               {
@@ -10739,6 +11088,7 @@
               "bigmodel_video",
               "happywan_video",
               "kling_video",
+              "runninghub",
               "minimax_video_v2",
               "vllm_omni",
               "vllm_omni_segmentation",
@@ -10746,6 +11096,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -10922,6 +11273,7 @@
               "bigmodel_video",
               "happywan_video",
               "kling_video",
+              "runninghub",
               "minimax_video_v2",
               "vllm_omni",
               "vllm_omni_segmentation",
@@ -10929,6 +11281,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -11015,6 +11368,36 @@
       "ModelSnapshot": {
         "additionalProperties": false,
         "properties": {
+          "localEngine": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Local inference engine at acceptance.",
+            "title": "Localengine"
+          },
+          "localRecipeId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Local deployment recipe at acceptance.",
+            "title": "Localrecipeid"
+          },
           "modelConfigId": {
             "description": "Model configuration ID from the model catalog or user model selections.",
             "format": "uuid",
@@ -11057,6 +11440,7 @@
               "bigmodel_video",
               "happywan_video",
               "kling_video",
+              "runninghub",
               "minimax_video_v2",
               "vllm_omni",
               "vllm_omni_segmentation",
@@ -11064,6 +11448,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -15939,7 +16324,7 @@
           },
           "prompt": {
             "description": "Generation prompt text.",
-            "maxLength": 20000,
+            "maxLength": 52000,
             "title": "Prompt",
             "type": "string"
           },
@@ -15950,13 +16335,13 @@
                   "discriminator": {
                     "mapping": {
                       "reference": "#/$defs/PromptReference",
-                      "text": "#/$defs/PromptText"
+                      "text": "#/$defs/VideoPromptText"
                     },
                     "propertyName": "type"
                   },
                   "oneOf": [
                     {
-                      "$ref": "#/$defs/PromptText"
+                      "$ref": "#/$defs/VideoPromptText"
                     },
                     {
                       "$ref": "#/$defs/PromptReference"
@@ -19219,6 +19604,12 @@
             ],
             "title": "Dimensionstep",
             "type": "integer"
+          },
+          "timelineGuides": {
+            "default": false,
+            "description": "Whether this deployed FastH3 endpoint accepts native timeline guide uploads.",
+            "title": "Timelineguides",
+            "type": "boolean"
           }
         },
         "required": [
@@ -19430,7 +19821,7 @@
           "prompt": {
             "default": "",
             "description": "Generation prompt text.",
-            "maxLength": 20000,
+            "maxLength": 52000,
             "title": "Prompt",
             "type": "string"
           },
@@ -19441,13 +19832,13 @@
                   "discriminator": {
                     "mapping": {
                       "reference": "#/$defs/PromptReference",
-                      "text": "#/$defs/PromptText"
+                      "text": "#/$defs/VideoPromptText"
                     },
                     "propertyName": "type"
                   },
                   "oneOf": [
                     {
-                      "$ref": "#/$defs/PromptText"
+                      "$ref": "#/$defs/VideoPromptText"
                     },
                     {
                       "$ref": "#/$defs/PromptReference"
@@ -19461,7 +19852,7 @@
               }
             ],
             "default": null,
-            "description": "Structured prompt text and reference tokens.",
+            "description": "Structured video prompt and references.",
             "title": "Promptcontent"
           },
           "currentResultId": {
@@ -19559,6 +19950,33 @@
       "VideoParameters": {
         "additionalProperties": false,
         "properties": {
+          "h3Segment": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/H3Segment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Native H3 source-video segment and optional timeline guides."
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "maximum": 2147483647,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fixed sampling seed for FastH3. Ordinary FastH3 jobs draw a seed when omitted.",
+            "title": "Seed"
+          },
           "generateAudio": {
             "default": true,
             "description": "Include audio; value must be allowed by model inputRules.generateAudioOptions.",
@@ -19656,6 +20074,29 @@
           }
         },
         "title": "VideoParameters",
+        "type": "object"
+      },
+      "VideoPromptText": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "text",
+            "description": "Operation or variant discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "text": {
+            "description": "Video prompt text.",
+            "maxLength": 52000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "VideoPromptText",
         "type": "object"
       },
       "VideoReferenceUrl": {
@@ -19907,7 +20348,8 @@
               "vllm_omni",
               "moss",
               "minimax",
-              "zhipu"
+              "zhipu",
+              "seed"
             ],
             "title": "Provider",
             "type": "string"
@@ -19918,6 +20360,12 @@
             "minLength": 1,
             "title": "Connectionid",
             "type": "string"
+          },
+          "autoRecordingId": {
+            "default": false,
+            "description": "Allows an editable local recording ID when consent is omitted.",
+            "title": "Autorecordingid",
+            "type": "boolean"
           },
           "requiresTranscript": {
             "description": "Registered voice must have a reference transcript.",
@@ -20337,6 +20785,8 @@
             "generationSpec.restore": "#/$defs/SpecRestoreCommand",
             "generationSpec.setPrompt": "#/$defs/SpecPromptCommand",
             "generationSpec.update": "#/$defs/SpecUpdateCommand",
+            "group.assemble": "#/$defs/GroupAssembleCommand",
+            "group.configureAssembly": "#/$defs/GroupConfigureAssemblyCommand",
             "group.publishRun": "#/$defs/GroupPublishRunCommand",
             "group.saveRunPlan": "#/$defs/GroupSavePlanCommand",
             "history.redo": "#/$defs/HistoryRedoCommand",
@@ -20437,6 +20887,12 @@
           },
           {
             "$ref": "#/$defs/TimelinePublishRenderCommand"
+          },
+          {
+            "$ref": "#/$defs/GroupConfigureAssemblyCommand"
+          },
+          {
+            "$ref": "#/$defs/GroupAssembleCommand"
           },
           {
             "$ref": "#/$defs/PipelineStartCommand"
@@ -21503,7 +21959,7 @@
           "prompt": {
             "anyOf": [
               {
-                "maxLength": 20000,
+                "maxLength": 52000,
                 "type": "string"
               },
               {
@@ -22128,6 +22584,26 @@
             "description": "Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.",
             "title": "Subtitleassetid"
           },
+          "generateSubtitles": {
+            "default": true,
+            "description": "Whether the accepted dubbing requested a target-language subtitle file.",
+            "title": "Generatesubtitles",
+            "type": "boolean"
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Public video link the provider fetched when the job was accepted.",
+            "title": "Videourl"
+          },
           "creationType": {
             "default": "audio",
             "description": "Speech or music creation mode.",
@@ -22596,6 +23072,26 @@
             "default": null,
             "description": "Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.",
             "title": "Subtitleassetid"
+          },
+          "generateSubtitles": {
+            "default": true,
+            "description": "Dubbing: return a target-language subtitle file with the dubbed video.",
+            "title": "Generatesubtitles",
+            "type": "boolean"
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Public http(s) video the provider fetches; replaces a locally uploaded video and needs no storage.",
+            "title": "Videourl"
           }
         },
         "required": [
@@ -23125,7 +23621,7 @@
               }
             ],
             "default": null,
-            "description": "Use parent-relative coordinates by default, or canvas for absolute coordinates.",
+            "description": "Use canvas for absolute coordinates or parent for group-relative coordinates. An explicit choice is required when creating a child item in a group.",
             "title": "Positionspace"
           },
           "spec": {
@@ -24188,7 +24684,7 @@
               }
             ],
             "default": null,
-            "description": "Use parent-relative coordinates by default, or canvas for absolute coordinates.",
+            "description": "Use canvas for absolute coordinates or parent for group-relative coordinates. An explicit choice is required when creating a child item in a group.",
             "title": "Positionspace"
           },
           "itemId": {
@@ -24226,7 +24722,7 @@
               }
             ],
             "default": null,
-            "description": "Use parent-relative coordinates by default, or canvas for absolute coordinates.",
+            "description": "Use canvas for absolute coordinates or parent for group-relative coordinates. An explicit choice is required when creating a child item in a group.",
             "title": "Positionspace"
           }
         },
@@ -24290,7 +24786,7 @@
               }
             ],
             "default": null,
-            "description": "Use parent-relative coordinates by default, or canvas for absolute coordinates.",
+            "description": "Use canvas for absolute coordinates or parent for group-relative coordinates. An explicit choice is required when creating a child item in a group.",
             "title": "Positionspace"
           },
           "itemId": {
@@ -24652,7 +25148,7 @@
               }
             ],
             "default": null,
-            "description": "Use parent-relative coordinates by default, or canvas for absolute coordinates.",
+            "description": "Use canvas for absolute coordinates or parent for group-relative coordinates. An explicit choice is required when creating a child item in a group.",
             "title": "Positionspace"
           },
           "item": {
@@ -25601,6 +26097,7 @@
               "timeline_bundled_font_fingerprint",
               "timeline_bundled_font_unavailable",
               "invalid_input",
+              "canvas_position_space_required",
               "revision_conflict",
               "version_required",
               "role_restricted",
@@ -25612,6 +26109,7 @@
               "reference_invalid",
               "result_not_adoptable",
               "image_quality_unsupported",
+              "h3_timeline_guides_source_limit",
               "keyframe_unsupported",
               "keyframe_mode",
               "keyframe_kind",
@@ -25625,6 +26123,15 @@
               "bigmodel_video_frames",
               "bigmodel_video_prompt",
               "bigmodel_video_cancel",
+              "runninghub_model",
+              "runninghub_prompt",
+              "runninghub_aspect",
+              "runninghub_output",
+              "runninghub_frames",
+              "runninghub_cancel",
+              "runninghub_draft",
+              "runninghub_expired",
+              "runninghub_account",
               "kling_model",
               "kling_mode",
               "kling_image",
@@ -25681,6 +26188,8 @@
               "audio_subtitle_format",
               "audio_subtitle_order",
               "audio_subtitle_range",
+              "audio_subtitle_source",
+              "audio_video_source",
               "audio_voice_scope",
               "audio_output_video_scope",
               "seed_audio_storage",
@@ -25983,6 +26492,8 @@
                 "generationSpec.restore": "#/$defs/SpecRestoreCommand",
                 "generationSpec.setPrompt": "#/$defs/SpecPromptCommand",
                 "generationSpec.update": "#/$defs/SpecUpdateCommand",
+                "group.assemble": "#/$defs/GroupAssembleCommand",
+                "group.configureAssembly": "#/$defs/GroupConfigureAssemblyCommand",
                 "group.publishRun": "#/$defs/GroupPublishRunCommand",
                 "group.saveRunPlan": "#/$defs/GroupSavePlanCommand",
                 "history.redo": "#/$defs/HistoryRedoCommand",
@@ -26083,6 +26594,12 @@
               },
               {
                 "$ref": "#/$defs/TimelinePublishRenderCommand"
+              },
+              {
+                "$ref": "#/$defs/GroupConfigureAssemblyCommand"
+              },
+              {
+                "$ref": "#/$defs/GroupAssembleCommand"
               },
               {
                 "$ref": "#/$defs/PipelineStartCommand"
@@ -27929,6 +28446,20 @@
             "title": "Originitemid",
             "x-version-object-type": "canvas_item"
           },
+          "sourceDraftJobId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Finalize a successful RunningHub 480P job of this spec within 14 days. Uses the original inputs and returns a 1080P candidate.",
+            "title": "Sourcedraftjobid"
+          },
           "previousJobId": {
             "anyOf": [
               {
@@ -28045,6 +28576,95 @@
           "payload"
         ],
         "title": "GenerationSubmitCommand",
+        "type": "object"
+      },
+      "GroupAssemble": {
+        "additionalProperties": false,
+        "properties": {
+          "groupId": {
+            "description": "Canvas group with a saved assembly recipe. Include the timeline node, its editor document, and any existing output node in expectedVersions.",
+            "format": "uuid",
+            "title": "Groupid",
+            "type": "string"
+          },
+          "jobIds": {
+            "description": "Completed jobs selected for this run.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Jobids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groupId",
+          "jobIds"
+        ],
+        "title": "GroupAssemble",
+        "type": "object"
+      },
+      "GroupAssembleCommand": {
+        "additionalProperties": false,
+        "description": "Assemble and publish the completed jobs from a canvas group.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "group.assemble",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/GroupAssemble",
+            "description": "Assemble and publish the completed jobs from a canvas group."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "GroupAssembleCommand",
         "type": "object"
       },
       "GroupAssembly": {
@@ -28348,6 +28968,110 @@
         "title": "GroupCanvasItem",
         "type": "object"
       },
+      "GroupConfigureAssembly": {
+        "additionalProperties": false,
+        "properties": {
+          "groupId": {
+            "description": "Canvas group receiving the assembly configuration.",
+            "format": "uuid",
+            "title": "Groupid",
+            "type": "string"
+          },
+          "assembly": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GroupAssembly"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Saved assembly recipe, or null to remove it. Edits keep confirmed guide requirements and step identities.",
+            "examples": [
+              {
+                "clips": [
+                  {
+                    "frameLimit": 118,
+                    "inFrame": 18,
+                    "itemId": "00000000-0000-0000-0000-000000000003",
+                    "outFrame": 118,
+                    "reverse": true
+                  }
+                ],
+                "outputItemId": "00000000-0000-0000-0000-000000000002",
+                "timelineItemId": "00000000-0000-0000-0000-000000000001"
+              }
+            ]
+          }
+        },
+        "required": [
+          "groupId",
+          "assembly"
+        ],
+        "title": "GroupConfigureAssembly",
+        "type": "object"
+      },
+      "GroupConfigureAssemblyCommand": {
+        "additionalProperties": false,
+        "description": "Save a canvas assembly plan for adopted segments and their timeline.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "group.configureAssembly",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/GroupConfigureAssembly",
+            "description": "Save a canvas assembly plan for adopted segments and their timeline."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "GroupConfigureAssemblyCommand",
+        "type": "object"
+      },
       "GroupPipelineScope": {
         "additionalProperties": false,
         "properties": {
@@ -28574,6 +29298,58 @@
           "payload"
         ],
         "title": "GroupSavePlanCommand",
+        "type": "object"
+      },
+      "H3Segment": {
+        "additionalProperties": false,
+        "properties": {
+          "guideReferenceId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Reference to the preceding raw generated video.",
+            "title": "Guidereferenceid"
+          },
+          "sourceFrames": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 359,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "maximum": 359,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Zero-based source frames placed at output frames 0 and 21, in order.",
+            "title": "Sourceframes"
+          }
+        },
+        "required": [
+          "guideReferenceId",
+          "sourceFrames"
+        ],
+        "title": "H3Segment",
         "type": "object"
       },
       "HistoryRedoCommand": {
@@ -29993,6 +30769,20 @@
         "additionalProperties": false,
         "description": "Only creative inputs; layout, selection and credentials are excluded.",
         "properties": {
+          "sourceDraftJobId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Original RunningHub draft job used to produce this final video.",
+            "title": "Sourcedraftjobid"
+          },
           "spec": {
             "description": "Generation configuration for this operation.",
             "discriminator": {
@@ -30169,7 +30959,7 @@
           "externalTaskId": {
             "anyOf": [
               {
-                "maxLength": 200,
+                "maxLength": 256,
                 "minLength": 1,
                 "type": "string"
               },
@@ -30180,6 +30970,20 @@
             "default": null,
             "description": "Provider task ID for polling or recovery.",
             "title": "Externaltaskid"
+          },
+          "runningHubSucceededAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "First observed remote success, independent of media download and adoption.",
+            "title": "Runninghubsucceededat"
           },
           "providerRequestId": {
             "anyOf": [
@@ -31113,6 +31917,7 @@
               "video-compress",
               "video-structure-reference",
               "video-blockout",
+              "audio-transcribe",
               "extract-audio",
               "audio-separation",
               "video-trim",
@@ -31612,6 +32417,7 @@
               "bigmodel_video",
               "happywan_video",
               "kling_video",
+              "runninghub",
               "minimax_video_v2",
               "vllm_omni",
               "vllm_omni_segmentation",
@@ -31619,6 +32425,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -31713,6 +32520,12 @@
             "description": "Service preference; omitted defaults to automatic for self-hosted connections.",
             "title": "Capabilityautocheck"
           },
+          "storageReady": {
+            "default": true,
+            "description": "Whether object-storage credentials are complete for this connection.",
+            "title": "Storageready",
+            "type": "boolean"
+          },
           "availability": {
             "anyOf": [
               {
@@ -31738,7 +32551,8 @@
           "videoAdapter",
           "videoCapabilities",
           "id",
-          "inputRules"
+          "inputRules",
+          "storageReady"
         ],
         "title": "ModelConfigPublic",
         "type": "object"
@@ -31792,6 +32606,7 @@
               "bigmodel_video",
               "happywan_video",
               "kling_video",
+              "runninghub",
               "minimax_video_v2",
               "vllm_omni",
               "vllm_omni_segmentation",
@@ -31799,6 +32614,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -31981,6 +32797,7 @@
               "bigmodel_video",
               "happywan_video",
               "kling_video",
+              "runninghub",
               "minimax_video_v2",
               "vllm_omni",
               "vllm_omni_segmentation",
@@ -31988,6 +32805,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -32078,6 +32896,36 @@
       "ModelSnapshot": {
         "additionalProperties": false,
         "properties": {
+          "localEngine": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Local inference engine at acceptance.",
+            "title": "Localengine"
+          },
+          "localRecipeId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Local deployment recipe at acceptance.",
+            "title": "Localrecipeid"
+          },
           "modelConfigId": {
             "description": "Model configuration ID from the model catalog or user model selections.",
             "format": "uuid",
@@ -32120,6 +32968,7 @@
               "bigmodel_video",
               "happywan_video",
               "kling_video",
+              "runninghub",
               "minimax_video_v2",
               "vllm_omni",
               "vllm_omni_segmentation",
@@ -32127,6 +32976,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -37143,7 +37993,7 @@
           },
           "prompt": {
             "description": "Generation prompt text.",
-            "maxLength": 20000,
+            "maxLength": 52000,
             "title": "Prompt",
             "type": "string"
           },
@@ -37154,13 +38004,13 @@
                   "discriminator": {
                     "mapping": {
                       "reference": "#/$defs/PromptReference",
-                      "text": "#/$defs/PromptText"
+                      "text": "#/$defs/VideoPromptText"
                     },
                     "propertyName": "type"
                   },
                   "oneOf": [
                     {
-                      "$ref": "#/$defs/PromptText"
+                      "$ref": "#/$defs/VideoPromptText"
                     },
                     {
                       "$ref": "#/$defs/PromptReference"
@@ -40568,6 +41418,12 @@
             ],
             "title": "Dimensionstep",
             "type": "integer"
+          },
+          "timelineGuides": {
+            "default": false,
+            "description": "Whether this deployed FastH3 endpoint accepts native timeline guide uploads.",
+            "title": "Timelineguides",
+            "type": "boolean"
           }
         },
         "required": [
@@ -40792,7 +41648,7 @@
           "prompt": {
             "default": "",
             "description": "Generation prompt text.",
-            "maxLength": 20000,
+            "maxLength": 52000,
             "title": "Prompt",
             "type": "string"
           },
@@ -40803,13 +41659,13 @@
                   "discriminator": {
                     "mapping": {
                       "reference": "#/$defs/PromptReference",
-                      "text": "#/$defs/PromptText"
+                      "text": "#/$defs/VideoPromptText"
                     },
                     "propertyName": "type"
                   },
                   "oneOf": [
                     {
-                      "$ref": "#/$defs/PromptText"
+                      "$ref": "#/$defs/VideoPromptText"
                     },
                     {
                       "$ref": "#/$defs/PromptReference"
@@ -40823,7 +41679,7 @@
               }
             ],
             "default": null,
-            "description": "Structured prompt text and reference tokens.",
+            "description": "Structured video prompt and references.",
             "title": "Promptcontent"
           },
           "currentResultId": {
@@ -40928,6 +41784,33 @@
       "VideoParameters": {
         "additionalProperties": false,
         "properties": {
+          "h3Segment": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/H3Segment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Native H3 source-video segment and optional timeline guides."
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "maximum": 2147483647,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fixed sampling seed for FastH3. Ordinary FastH3 jobs draw a seed when omitted.",
+            "title": "Seed"
+          },
           "generateAudio": {
             "default": true,
             "description": "Include audio; value must be allowed by model inputRules.generateAudioOptions.",
@@ -41032,6 +41915,29 @@
           "resolution"
         ],
         "title": "VideoParameters",
+        "type": "object"
+      },
+      "VideoPromptText": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "text",
+            "description": "Operation or variant discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "text": {
+            "description": "Video prompt text.",
+            "maxLength": 52000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "VideoPromptText",
         "type": "object"
       },
       "VideoReferenceUrl": {
@@ -41295,7 +42201,8 @@
               "vllm_omni",
               "moss",
               "minimax",
-              "zhipu"
+              "zhipu",
+              "seed"
             ],
             "title": "Provider",
             "type": "string"
@@ -41306,6 +42213,12 @@
             "minLength": 1,
             "title": "Connectionid",
             "type": "string"
+          },
+          "autoRecordingId": {
+            "default": false,
+            "description": "Allows an editable local recording ID when consent is omitted.",
+            "title": "Autorecordingid",
+            "type": "boolean"
           },
           "requiresTranscript": {
             "description": "Registered voice must have a reference transcript.",
@@ -41732,6 +42645,8 @@
             "generationSpec.restore": "#/$defs/SpecRestoreCommand",
             "generationSpec.setPrompt": "#/$defs/SpecPromptCommand",
             "generationSpec.update": "#/$defs/SpecUpdateCommand",
+            "group.assemble": "#/$defs/GroupAssembleCommand",
+            "group.configureAssembly": "#/$defs/GroupConfigureAssemblyCommand",
             "group.publishRun": "#/$defs/GroupPublishRunCommand",
             "group.saveRunPlan": "#/$defs/GroupSavePlanCommand",
             "history.redo": "#/$defs/HistoryRedoCommand",
@@ -41832,6 +42747,12 @@
           },
           {
             "$ref": "#/$defs/TimelinePublishRenderCommand"
+          },
+          {
+            "$ref": "#/$defs/GroupConfigureAssemblyCommand"
+          },
+          {
+            "$ref": "#/$defs/GroupAssembleCommand"
           },
           {
             "$ref": "#/$defs/PipelineStartCommand"

@@ -52,6 +52,7 @@ import type { MessageKey } from "../../i18n/types.ts";
 import { AssetMedia, useInViewport } from "../library/useAssetMedia.tsx";
 import { parseAssetSource } from "../../backend/assetSource.ts";
 import { creationClient, resolveMediaSource } from "../../backend/creationClient.ts";
+import { APP_SHORTCUTS, matchesShortcut } from "../canvas/shortcuts";
 
 function MentionVideoPreview({
   source,
@@ -145,7 +146,7 @@ interface Props {
 }
 type Snapshot = { content: ReferenceContent; caret: Caret };
 const CLIPBOARD = "application/x-opendirector-references";
-const defaultRules = {
+const defaultRules: ReferenceRules = {
   allowedKinds: ["image", "video", "audio", "text"],
   maxImages: Infinity,
   imageBytes: 32 * 1024 * 1024,
@@ -437,8 +438,12 @@ export function ChatReferenceEditor({
     // Line breaks and spaces left behind by deletion are editing residue: the
     // editor is still empty, so it keeps its prompt and publishes no message.
     const next = blankContent(normalized) ? [] : normalized;
-    if (!validContent(next)) {
-      setNotice(next.filter(part => part.type === "skill").length > 1 ? t("assistant.reference.tooManySkills") : t("assistant.reference.limit"));
+    if (!validContent(next, rules.maxLength)) {
+      setNotice(next.filter(part => part.type === "skill").length > 1
+        ? t("assistant.reference.tooManySkills")
+        : rules.maxLength
+          ? t("errors.rules.promptTooLong", { limit: rules.maxLength })
+          : t("assistant.reference.limit"));
       paint(current.current, saved.current);
       return false;
     }
@@ -1132,7 +1137,11 @@ export function ChatReferenceEditor({
             event.nativeEvent.keyCode === 229
           )
             return;
-          if (event.key !== "Escape") event.stopPropagation();
+          if (
+            event.key !== "Escape" &&
+            !APP_SHORTCUTS.some((id) => matchesShortcut(event, id))
+          )
+            event.stopPropagation();
           if (disabled || busy) {
             event.preventDefault();
             return;

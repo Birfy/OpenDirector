@@ -22,6 +22,12 @@ const icons: Record<string, ReactNode> = {
     </>
   ),
   audio: <path d="M3 10v4M8 5v14M13 8v8M18 3v18M23 9v6" />,
+  captions: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="3" />
+      <path d="M11 10.2a2.6 2.6 0 1 0 0 3.6M18 10.2a2.6 2.6 0 1 0 0 3.6" />
+    </>
+  ),
   timeline: (
     <>
       <rect x="3" y="3" width="18" height="18" rx="3" />
@@ -389,6 +395,8 @@ const icons: Record<string, ReactNode> = {
       <path d="m16 16 5 5M7 10h6" />
     </>
   ),
+  list: <path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11" />,
+  refresh: <path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6" />,
   grid: (
     <>
       <rect x="3" y="3" width="7" height="7" rx="1.5" />

@@ -1,4 +1,5 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { ToolModelSetup, type ToolSetup } from "../providers/ToolModelSetup";
 import { CanvasIcon } from "./CanvasIcon";
 import { TooltipButton } from "./TooltipButton";
 import { SelectionToolbarMenu } from "./SelectionToolbarMenu";
@@ -8,6 +9,7 @@ import {
   createCanvasToolTask,
   initialToolParameters,
   toolFields,
+  transcriptionSelection,
   validateToolTask,
   type CanvasToolId,
   type CanvasToolTask,
@@ -31,7 +33,9 @@ export function NodeTaskPanel({
   onImportResults,
   onClose,
   onEditSelection,
+  onTranscriptionSettings,
   capability,
+  modelSetup,
   onGenerate,
 }: {
   node: CanvasNode;
@@ -43,8 +47,10 @@ export function NodeTaskPanel({
   onImportResults: (task: CanvasToolTask) => void;
   onClose: () => void;
   onEditSelection: () => void;
+  onTranscriptionSettings: () => void;
   /** Service availability and options from the local API's tool catalog. */
   capability?: ToolCapability;
+  modelSetup?: ToolSetup;
   onGenerate?: (task: CanvasToolTask) => void;
 }) {
   const { t, locale } = useI18n();
@@ -57,12 +63,15 @@ export function NodeTaskPanel({
       ? draft
       : undefined;
   const [edits, setParameters] = useState<ToolParameters>({
-    ...saved?.parameters,
+    ...(tool === "audio-transcribe" ? undefined : saved?.parameters),
     ...initialParameters,
   });
-  // Catalog options may arrive after the panel opens. Defaults follow the catalog;
-  // explicit user/saved values remain intact so unavailable choices are reported.
-  const parameters = { ...initialToolParameters(spec, capability), ...edits };
+  const defaults = initialToolParameters(spec, capability);
+  const transcription = tool === "audio-transcribe" && capability
+    ? transcriptionSelection(capability, saved?.parameters.transcriptionModelConfigId)
+    : undefined;
+  if (transcription?.modelId) defaults.transcriptionModelConfigId = transcription.modelId;
+  const parameters = { ...defaults, ...edits };
   const [extraSource, setExtraSource] = useState(saved?.sourceNodeIds[1] ?? "");
   const [notice, setNotice] = useState("");
   const [moreAnchor, setMoreAnchor] = useState<HTMLButtonElement | null>(null);
@@ -87,6 +96,41 @@ export function NodeTaskPanel({
     })),
     capability,
   ).map((error) => translateToolText(locale, error));
+  const [configuring, setConfiguring] = useState(false);
+  const noTranscription = transcription?.mode === "unavailable";
+  const needsModel = !noTranscription && !!modelSetup?.missing.length;
+  useEffect(() => {
+    if (!needsModel && !modelSetup?.refreshError) setConfiguring(false);
+  }, [needsModel, modelSetup?.refreshError]);
+  if (configuring && modelSetup && (needsModel || modelSetup.refreshError)) {
+    return (
+      <section
+        className="cw-node-task-panel"
+        aria-label={t("tools.nodeTask.panelAria", { title: spec.title })}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            setConfiguring(false);
+          }
+        }}
+      >
+        <header><strong>{spec.title}</strong></header>
+        <ToolModelSetup {...modelSetup} onBack={() => setConfiguring(false)} />
+      </section>
+    );
+  }
+  const connectModel = noTranscription ? (
+    <button type="button" onClick={onTranscriptionSettings}>
+      {t("localModels.transcriptionSettings")}
+    </button>
+  ) : needsModel && (
+    <button type="button" onClick={() => setConfiguring(true)}>
+      {modelSetup.missing[0]?.kind === "video"
+        ? t("tools.videoEditor.connectVideoModel")
+        : t("tools.imageEditor.connectImageModel")}
+    </button>
+  );
   const runnable = Boolean(onGenerate && capability?.available);
   const change = (key: string, value: string | number | boolean) => {
     setParameters((current) => ({ ...current, [key]: value }));
@@ -164,6 +208,7 @@ export function NodeTaskPanel({
               {translateToolText(locale, faceEmphasis.label)}
             </label>
           )}
+          {connectModel}
           <span className="cw-preset-task-note" role="status">
             {note}
           </span>
@@ -268,6 +313,10 @@ export function NodeTaskPanel({
                         {t("tools.nodeTask.connectToChoose")}
                       </option>
                     )}
+                    {field.key === "transcriptionModelConfigId" && !!field.options?.length &&
+                      !field.options.some((option) => option.value === value) && (
+                        <option disabled value={String(value ?? "")}>{t("localModels.chooseTranscription")}</option>
+                      )}
                     {field.options?.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
@@ -318,8 +367,8 @@ export function NodeTaskPanel({
           })}
       </div>
       <p className="cw-node-task-note">
-        {runnable
-          ? (errors[0] ?? t("tools.nodeTask.remoteNote"))
+        {noTranscription ? t("localModels.noTranscription") : runnable
+          ? (errors[0] ?? (tool === "audio-transcribe" ? t("localModels.transcribeDescription") : t("tools.nodeTask.remoteNote")))
           : `${toolReasonText(capability?.reason, t) ?? t("tools.nodeTask.unavailable")} ${t("tools.nodeTask.saveHint")}`}
       </p>
       <footer>
@@ -356,6 +405,7 @@ export function NodeTaskPanel({
               : t("tools.nodeTask.editSelection")}
           </button>
         )}
+        {connectModel}
         {notice && (
           <span className="cw-node-task-status" role="status">
             {notice}

@@ -7,7 +7,7 @@ import { fingerprintMatches, assetKind } from "../assistant/chatReferenceContent
 import { assertUpload, assertReferenceSize } from "../library/uploadPolicy.ts";
 import { classifyImportFile, readEditorResource } from "../media-tools/editorMedia.ts";
 import { resourceNodeData } from "../library/projectAssets.ts";
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { createNode, type CanvasNode, type CanvasNodeData } from "../providers/model.ts";
 import {
   ChatReferenceEditor,
@@ -54,6 +54,7 @@ export interface GenerationReferenceHandle {
   focusPrompt: () => void;
   openPicker: () => void;
   openUpload: () => void;
+  notify: (message: string) => void;
   insert: (node: CanvasNode) => void;
   remove: (node: CanvasNode) => void;
   insertPinned: (asset: PinnedReferenceAsset) => void;
@@ -77,6 +78,9 @@ export function GenerationReferenceEditor({
   onPresetAction,
   onRun,
   validate,
+  uploadAccept,
+  promptReplacement,
+  maxPromptCharacters,
 }: {
   node: CanvasNode;
   incoming: CanvasNode[];
@@ -100,6 +104,9 @@ export function GenerationReferenceEditor({
   ) => void;
   onRun: () => void;
   validate?: (sources: CanvasNode[]) => string | null;
+  uploadAccept?: string;
+  promptReplacement?: ReactNode;
+  maxPromptCharacters?: number;
 }) {
   const { t } = useI18n();
   const uploads = useReferenceUploads(controls?.projectId ?? "");
@@ -111,6 +118,10 @@ export function GenerationReferenceEditor({
   const latestContent = useRef<ReferenceContent>([]);
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState("");
+  const runningRef = useRef(running);
+  runningRef.current = running;
+  const uploadingRef = useRef(uploading);
+  uploadingRef.current = uploading;
   useEffect(
     () => () => upload.current?.abort(),
     [controls?.projectId, node.id],
@@ -163,6 +174,8 @@ export function GenerationReferenceEditor({
       );
     });
   assets.push(...(controls?.pinned ?? []), ...preparedPins.current.values());
+  const assetsRef = useRef(assets);
+  assetsRef.current = assets;
   for (const part of value)
     if (
       part.type === "reference" &&
@@ -283,6 +296,8 @@ export function GenerationReferenceEditor({
       ]) ?? null
     );
   };
+  const checkRef = useRef(check);
+  checkRef.current = check;
   const options: MentionOption[] = referenceCandidates(
     (controls?.visibleNodes ?? incoming).filter(
       (source) => source.id !== node.id,
@@ -367,23 +382,25 @@ export function GenerationReferenceEditor({
     focusPrompt: () => editor.current?.focus(),
     openPicker: () => editor.current?.openPicker(),
     openUpload: () => {
-      if (!running && !uploading) file.current?.click();
+      if (!runningRef.current && !uploadingRef.current) file.current?.click();
     },
+    notify: (message) => setNotice(message),
     remove: (source) =>
       controls?.removeReference
         ? controls.removeReference(source)
         : editor.current?.removeSource(source.id),
     insertPinned: (asset) => {
-      if (!running && !uploading) editor.current?.insert([asset]);
+      if (!runningRef.current && !uploadingRef.current)
+        editor.current?.insert([asset]);
     },
     removePinned: (referenceId) => {
-      if (running || uploading) return;
+      if (runningRef.current || uploadingRef.current) return;
       editor.current?.replace(latestContent.current.filter((part) =>
         part.type !== "reference" || part.referenceId !== referenceId,
       ));
     },
     insert: (source) => {
-      const reason = check(source);
+      const reason = checkRef.current(source);
       if (reason) {
         setNotice(reason);
         return;
@@ -391,8 +408,8 @@ export function GenerationReferenceEditor({
       editor.current?.insert([
         nodeReferenceAsset(
           source,
-          assets.find((asset) => asset.nodeId === source.id)?.referenceId ??
-            crypto.randomUUID(),
+          assetsRef.current.find((asset) => asset.nodeId === source.id)
+            ?.referenceId ?? crypto.randomUUID(),
         ),
       ]);
     },
@@ -527,14 +544,16 @@ export function GenerationReferenceEditor({
         disabled={running || uploading}
         hidden
         multiple
-        accept="image/*,.heic,.heif,video/*,.mkv,audio/*,.txt,.md"
+        accept={
+          uploadAccept ?? "image/*,.heic,.heif,video/*,.mkv,audio/*,.txt,.md"
+        }
         aria-label={t("generation.reference.upload")}
         onChange={(event) => {
           void uploadFiles([...(event.target.files ?? [])]);
           event.target.value = "";
         }}
       />
-      <ChatReferenceEditor
+      {promptReplacement ?? <ChatReferenceEditor
         visibleReferenceNodeIds={
           controls
             ? new Set(controls.visibleNodes.map((source) => source.id))
@@ -702,9 +721,15 @@ export function GenerationReferenceEditor({
         referenceRules={{
           allowedKinds: ["text", "image", "video", "audio", "subject"],
           maxImages: 64,
+          maxLength: maxPromptCharacters,
           imageBytes: 32 * 1024 * 1024,
         }}
-      />
+      />}
+      {uploading && (
+        <p className="cw-reference-upload-status" role="status">
+          {t("generation.reference.uploading")}
+        </p>
+      )}
       {notice && (
         <p className="cw-reference-mention-notice" role="alert">
           {notice}

@@ -4,12 +4,13 @@ import logging
 from pathlib import Path
 import tempfile
 from time import monotonic
+from uuid import uuid4
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 import httpx
 
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.voices import VOICE_CREATE_TEXT_LIMITS, voice_error, voice_library_capabilities, valid_voice_name, voice_incompatibility
+from opendirector.domain.voices import VOICE_CREATE_TEXT_LIMITS, VOICE_MESSAGES, is_local_breeze, voice_error, voice_library_capabilities, valid_voice_name, voice_incompatibility
 from opendirector.domain.providers.zhipu_speech import ZHIPU_CLONE_MODEL, ZHIPU_CLONE_PREVIEW_TEXT, ZHIPU_PRESET_VOICES
 from opendirector.integrations.http_settings import auth_headers, public_target_sync, trust_environment
 from opendirector.integrations.volcengine import endpoint
@@ -17,10 +18,24 @@ from opendirector.media.probe import probe_file
 
 logger = logging.getLogger(__name__)
 
+SEED_AUDIO_PRESET_VOICES = (
+    ('zh_female_vv_uranus_bigtts', 'Vivi（中文女声）'),
+    ('zh_female_xiaohe_uranus_bigtts', '小何（中文女声）'),
+    ('zh_male_m191_uranus_bigtts', '云舟（中文男声）'),
+    ('zh_male_liufei_uranus_bigtts', '刘飞（中文男声）'),
+    ('zh_female_shuangkuaisisi_uranus_bigtts', '爽快思思（中文女声）'),
+    ('zh_female_tianmeitaozi_uranus_bigtts', '甜美桃子（中文女声）'),
+)
+SEED_AUDIO_PRESET_IDS = frozenset(identity for identity, _ in SEED_AUDIO_PRESET_VOICES)
+
 
 # Trusted internal callers may omit the scope. Public adapters always pass the
 # supplied connection, including None when a client omits a required field.
 _CURRENT_CONNECTION = object()
+
+
+class VoiceInputError(ProjectError):
+    pass
 
 
 def _public_https(url):
@@ -34,7 +49,7 @@ class VoiceLibrary:
         self.configs, self.transport, self.resolve_public = configs, transport, resolve_public
 
     def _config(self, model_config_id):
-        config = dict(self.configs.resolve(str(model_config_id), 'audio'))
+        config = dict(self.configs.resolve(str(model_config_id), 'audio', require_running=True))
         capabilities = voice_library_capabilities(config)
         if capabilities is None: raise voice_error('voice_library_unsupported', 409)
         return config, capabilities
@@ -205,6 +220,41 @@ class VoiceLibrary:
                                         capabilities, source='uploaded', has_audio=True, config=config))
         return records, None
 
+    def _seed_page(self, config, capabilities, limit, after):
+        limit = min(limit, 100)
+        params = {'purpose': 'voice', 'limit': limit}
+        if after is not None:
+            params['after'] = after
+        value = self._request(config, 'GET', path='/files', params=params)
+        items, more = value.get('data'), value.get('has_more')
+        if not isinstance(items, list) or len(items) > limit or not isinstance(more, bool):
+            raise voice_error('voice_provider_protocol', 502)
+        cursor = value.get('last_id') if more else None
+        if more and (not items or not self._valid_cursor(cursor) or cursor == after):
+            raise voice_error('voice_provider_protocol', 502)
+        if not more and cursor not in (None, ''):
+            raise voice_error('voice_provider_protocol', 502)
+        records = []
+        if after is None:
+            records.extend(self._record({'id': identity, 'name': name}, capabilities,
+                                        source='builtin', has_audio=False, config=config)
+                           for identity, name in SEED_AUDIO_PRESET_VOICES)
+        model_id = config['modelId'].rsplit('/', 1)[-1]
+        for item in items:
+            if not isinstance(item, dict): raise voice_error('voice_provider_protocol', 502)
+            identity = item.get('id')
+            if not valid_voice_name(identity): raise voice_error('voice_provider_protocol', 502)
+            if item.get('purpose') != 'voice' or item.get('status') != 'active': continue
+            model = item.get('model')
+            if isinstance(model, str) and model and model.rsplit('/', 1)[-1] != model_id:
+                continue
+            name = item.get('description') or item.get('filename') or identity
+            if not valid_voice_name(name): name = identity
+            record, _ = self._record({**item, 'name': name}, capabilities,
+                                     source='uploaded', has_audio=True, config=config)
+            records.append((record, None))
+        return records, cursor if more else None
+
     def _assert_current(self, config, capabilities):
         current, rules = self._config(config['id'])
         if rules != capabilities or current['modelId'] != config['modelId']:
@@ -235,6 +285,8 @@ class VoiceLibrary:
                 records, cursor = self._minimax_page(config, capabilities)
             elif capabilities['provider'] == 'zhipu':
                 records, cursor = self._zhipu_page(config, capabilities)
+            elif capabilities['provider'] == 'seed':
+                records, cursor = self._seed_page(config, capabilities, limit, after)
             else:
                 records, cursor = self._vllm_page(config, capabilities)
             for record, _ in records:
@@ -258,12 +310,15 @@ class VoiceLibrary:
         if connection_id is not None and connection_id != capabilities['connectionId']:
             raise voice_error('voice_connection_changed', 409)
         if page_size is not None and (type(page_size) is not int or not 1 <= page_size <= 150):
-            raise ProjectError('每页音色数量必须为 1 至 150。', 422)
+            raise VoiceInputError('每页音色数量必须为 1 至 150。', 422)
         if after is not None:
             if connection_id is None:
                 raise voice_error('voice_connection_changed', 409)
-            if page_size is None or capabilities['provider'] != 'moss' or not self._valid_cursor(after):
-                raise ProjectError('音色分页游标无效，请重新打开音色库。', 422)
+            cursor_message = '音色分页游标无效，请重新打开音色库。'
+            if capabilities['provider'] != 'moss':
+                raise ProjectError(cursor_message, 422)
+            if page_size is None or not self._valid_cursor(after):
+                raise VoiceInputError(cursor_message, 422)
         voices = []
         for records, cursor in self._pages(config, capabilities, page_size or 150, after):
             voices.extend(record for record, _ in records)
@@ -282,21 +337,32 @@ class VoiceLibrary:
         config, capabilities = self._config(model_config_id)
         if connection_id is not _CURRENT_CONNECTION and connection_id != capabilities['connectionId']:
             raise voice_error('voice_connection_changed', 409)
-        if not capabilities['supportsUploadedVoices']: raise voice_error('voice_model_unsupported')
-        if not valid_voice_name(name): raise voice_error('voice_name_invalid')
+        if not capabilities['supportsUploadedVoices'] or not capabilities['formats']:
+            raise voice_error('voice_model_unsupported')
+        if not valid_voice_name(name):
+            raise VoiceInputError(VOICE_MESSAGES['voice_name_invalid'], 422, code='voice_name_invalid')
         name = name.strip()
+        if is_local_breeze(config) and name.lower() == 'default':
+            raise voice_error('voice_name_taken', 409)
+        if consent is None and capabilities.get('autoRecordingId'):
+            consent = f'local-{uuid4()}'
         if capabilities['provider'] == 'vllm_omni' and (not isinstance(consent, str) or not consent.strip()):
             raise voice_error('voice_consent_required')
         for field, value in [('refText', ref_text), ('speakerDescription', speaker_description)]:
             if value is None: continue
-            if not isinstance(value, str): raise ProjectError('音色上传的文本字段必须是字符串。', 422)
+            if not isinstance(value, str):
+                raise VoiceInputError('音色上传的文本字段必须是字符串。', 422)
             limit, code = VOICE_CREATE_TEXT_LIMITS[field]
-            if len(value) > limit: raise voice_error(code)
+            if len(value) > limit:
+                raise VoiceInputError(VOICE_MESSAGES[code], 422, code=code)
         text = (ref_text or '').strip() or None
-        if capabilities['requiresTranscript'] and not text: raise voice_error('voice_transcript_required')
-        if not data or len(data) > capabilities['maxBytes']: raise voice_error('voice_size', 413)
+        if capabilities['requiresTranscript'] and not text:
+            raise VoiceInputError(VOICE_MESSAGES['voice_transcript_required'], 422, code='voice_transcript_required')
+        if not data or len(data) > capabilities['maxBytes']:
+            raise VoiceInputError(VOICE_MESSAGES['voice_size'], 413, code='voice_size')
         extension = Path(filename).suffix.lower().lstrip('.')
-        if extension not in capabilities['formats']: raise voice_error('voice_format')
+        if extension not in capabilities['formats']:
+            raise VoiceInputError(VOICE_MESSAGES['voice_format'], 422, code='voice_format')
         with tempfile.TemporaryDirectory(prefix='opendirector-voice-') as folder:
             file = Path(folder) / ('sample.' + extension)
             file.write_bytes(data)
@@ -307,9 +373,11 @@ class VoiceLibrary:
         # Validate actual demuxed container rather than trusting the filename.
         expected = {'wav': {'wav'}, 'mp3': {'mp3'}, 'flac': {'flac'}, 'ogg': {'ogg'}, 'aac': {'aac'},
                     'webm': {'matroska', 'webm'}, 'm4a': {'mov', 'mp4', 'm4a'}, 'mp4': {'mov', 'mp4', 'm4a'}}
-        if not set(media['container'].split(',')) & expected[extension]: raise voice_error('voice_format')
+        if not set(media['container'].split(',')) & expected[extension]:
+            raise VoiceInputError(VOICE_MESSAGES['voice_format'], 422, code='voice_format')
         seconds = media['durationSeconds']
-        if (capabilities['minSeconds'] is not None and seconds < capabilities['minSeconds']) or (capabilities['maxSeconds'] is not None and seconds > capabilities['maxSeconds']): raise voice_error('voice_duration')
+        if (capabilities['minSeconds'] is not None and seconds < capabilities['minSeconds']) or (capabilities['maxSeconds'] is not None and seconds > capabilities['maxSeconds']):
+            raise VoiceInputError(VOICE_MESSAGES['voice_duration'], 422, code='voice_duration')
         fields = {'name': name}
         if capabilities['provider'] == 'zhipu':
             return self._zhipu_create(config, capabilities, data, extension, name, text)
@@ -390,6 +458,8 @@ class VoiceLibrary:
         _, capabilities = self._config(model_config_id)
         if connection_id != capabilities['connectionId']: raise voice_error('voice_connection_changed', 409)
         if not capabilities['canDelete']: raise voice_error('voice_delete_unsupported', 409)
+        if not valid_voice_name(voice_id):
+            raise VoiceInputError(VOICE_MESSAGES['voice_not_found'], 404, code='voice_not_found')
         listed = self.list(model_config_id)
         record = next((voice for voice in listed['voices'] if voice['voiceId'] == voice_id), None)
         if record is None: raise voice_error('voice_not_found', 404)
@@ -403,6 +473,14 @@ class VoiceLibrary:
         value = self._request(config, 'DELETE', '/' + quote(voice_id, safe=''))
         if value.get('success') is not True: raise voice_error('voice_provider_protocol', 502)
 
+    @staticmethod
+    def _seed_voice_known_locally(voice_id, selection):
+        if voice_id in SEED_AUDIO_PRESET_IDS:
+            return True
+        file_id = voice_id.removeprefix('file://')
+        return (file_id.startswith('file-') and valid_voice_name(file_id)
+                and isinstance(selection, dict) and selection.get('source') == 'uploaded')
+
     def validate_selection(self, config, voice_id, selection):
         capabilities = voice_library_capabilities(config)
         if selection is not None:
@@ -412,10 +490,12 @@ class VoiceLibrary:
         if capabilities is None:
             return
         if not selection and not capabilities['requiresReferenceAudio'] and capabilities['supportsUploadedVoices']:
-            if not voice_id or not capabilities['requiresTranscript']:
+            if not voice_id or not capabilities['requiresTranscript'] or (voice_id == 'default' and is_local_breeze(config)):
                 return
         if not voice_id: raise voice_error('voice_reference_required')
         if voice_id == 'default' and capabilities['requiresReferenceAudio']: raise voice_error('voice_reference_required')
+        if capabilities['provider'] == 'seed' and self._seed_voice_known_locally(voice_id, selection):
+            return
         record, _ = self._find(config, capabilities, voice_id)
         if record is None: raise voice_error('voice_not_found', 409)
         if not record['compatible']: raise voice_error(record['incompatibility'])
