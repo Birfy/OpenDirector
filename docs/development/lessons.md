@@ -6,6 +6,10 @@ When implementing or reviewing a change, trace the affected behavior from its en
 
 When work exposes a consequential risk or a recurring problem, add a lesson or update an existing one with the trigger, failure, suggested check, and a verifiable issue, PR, or commit. Add evidence when a problem recurs. Move requirements proven durable in practice into the validation guide, and revise or remove outdated lessons. Do not count distinct defects as repetitions of the same problem, or add a lesson for every routine fix.
 
+## Queued replies share a stream but have separate turn IDs
+
+- [PR #904](https://github.com/ThinkFlowLab/OpenDirector/pull/904) reproduced an empty draft when a queued reply started after the user had saved new text, attachments and a skill in the original chat. Queue a message, save a different draft, switch chats, release the first turn and check the stored fields before and after reopening. Also stay on the original stream and verify that Stop targets the second turn and preserves the composer. A handoff frame alone cannot establish successful stream completion.
+
 ## Provider admission and result recovery
 
 - [PR #902](https://github.com/ThinkFlowLab/OpenDirector/pull/902) reproduced a dispatch after a second host cancelled a queued job. Hold the service lock and separately pause the submission checkpoint. Cancel through the peer, release the wait and check the reopened job and provider call count.
@@ -204,6 +208,11 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Trigger / 触发：** Model weights use an overridden HF cache on another volume. / 通过 HF 配置将模型权重放在另一块卷。
 - **Evidence / 证据：** [PR #759](https://github.com/ThinkFlowLab/OpenDirector/pull/759) switched weights to the shared cache while `device().freeBytes` and the setup page still reported the application directory's capacity. / 权重切换到共享缓存后，设备信息和部署页仍展示应用目录的空间。
 - **Check / 检查：** Report runtime and weight capacity separately, resolve symlinks and missing directories to the actual destination filesystem, and refresh capacity with status reads. The [mounted-volume regression](../../tests/python/providers/test_local_model_space.py) checks cold deployment in both directions without downloading model payloads. / 分别展示两处容量，按实际目标文件系统处理链接和尚未创建的目录，并随状态读取刷新；挂载卷回归覆盖两种空间不足方向，不下载模型数据。
+
+## A stop acknowledgement does not prove process cleanup
+
+- **Evidence:** [PR #904](https://github.com/ThinkFlowLab/OpenDirector/pull/904#discussion_r4933392533) reproduced a stop that returned while an unbounded final wait kept the conversation busy after a failed Windows tree termination.
+- **Check:** Bound the wait after escalation too. Simulate a timeout, an error exit and a success with a live child. Test an incomplete CLI request too, since waiting for connections to close before cancelling readers can prevent process cleanup from starting. Verify the terminal stream event, persisted partial reply and cleanup error, and admission of a new turn in the same conversation.
 
 ## A process exit and ownership of its descendants are separate facts
 
