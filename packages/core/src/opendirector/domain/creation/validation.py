@@ -8,6 +8,7 @@ from .replacement_prompts import PICTURE_MISMATCH, invalid_pictures
 from .canvas import GroupCanvasItem, MediaCanvasItem, role_after
 from .commands import Command, ContractIssue, IssueCode
 from .contract_messages import contract_text
+from .plan_guides import GUIDE_MISMATCH, invalid_guides
 from .project import ProjectSnapshot
 
 
@@ -122,6 +123,12 @@ def validate_published_plans(command: Command, before: ProjectSnapshot, after: P
         if isinstance(item, GroupCanvasItem) and item.runPlan is not None:
             if item.id not in old_plans and item.id != publication:
                 raise ContractError('role_restricted', '请使用发布命令生成已发布计划。', item.id)
+    invalid = invalid_guides(after)
+    if invalid:
+        previous = invalid_guides(before)
+        for key, binding in invalid.items():
+            if key not in previous or binding != previous[key]:
+                raise ContractError('reference_invalid', GUIDE_MISMATCH, key)
     if not old_plans:
         return
     old_items = {item.id: item for item in before.canvasItems}
