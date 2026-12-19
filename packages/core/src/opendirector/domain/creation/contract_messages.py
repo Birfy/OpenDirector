@@ -3,6 +3,26 @@ import re
 from pydantic_core import PydanticCustomError
 
 CONTRACT_MESSAGES = {
+    'canvas_run_layout_extent': (
+        '坐标或尺寸超出可排列范围，请缩小相关节点。',
+        'Canvas positions or dimensions are too large to arrange. Resize the affected items.',
+    ),
+    'storyboard_input': (
+        '请检查分镜方案格式。每场至少一镜，须填写镜号、文字和出处，时长须为正整数毫秒。文件上限为 524,288 字节。',
+        'Check the storyboard JSON, nonempty scenes, shot labels, text, citations and positive integer milliseconds. Maximum 512 KiB.',
+    ),
+    'storyboard_source': (
+        '请使用当前项目中已登记的文本或文件素材 ID。',
+        'Cite a registered text or file asset ID from this project.',
+    ),
+    'storyboard_range': (
+        '镜头序号超出范围，请按全片顺序从 1 开始选择。',
+        'Shot index out of range. Count from 1 across all scenes.',
+    ),
+    'storyboard_limit': (
+        '分镜节点超过单次批量操作上限，请按场次拆分。',
+        'Too many nodes for one batch. Split the storyboard by scene.',
+    ),
     'csv_encoding': (
         '文件编码不受支持。请另存为 UTF-8 编码的逗号分隔文件后重试。',
         'Cannot decode this CSV. Save it as UTF-8 and try again.',
