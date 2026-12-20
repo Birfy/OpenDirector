@@ -18,8 +18,9 @@ For a desktop app, check the OS and native hardware architecture.
 
 ## Python CLI or server
 
-Check Python 3.11+ with `venv` support, `ffmpeg` with the `libx264` encoder, and `ffprobe`. Create or
-reuse a dedicated virtual environment and use its Python and CLI throughout.
+Check Python 3.11+ with `venv` support, `ffmpeg` with the `libx264` encoder, and `ffprobe`.
+Use a dedicated virtual environment. For a Windows source checkout with the
+installer in step 2, let that script create or repair the environment.
 
 1. If the official `opendirector` project on PyPI has a stable wheel compatible
    with this Python and platform, install it with
@@ -32,7 +33,11 @@ reuse a dedicated virtual environment and use its Python and CLI throughout.
    user wants a source build, use pip to build from the latest
    official stable GitHub tag. Check Git, Node.js, and npm first. Read the
    selected tag's `.nvmrc` and installation guide for its build requirements.
-   Install from that tag using
+   For a Windows source checkout that includes `scripts/install_source.py`,
+   run that script with the selected Python from the checkout root. Stop on a
+   nonzero exit code. Use `.venv\Scripts\python.exe` and
+   `.venv\Scripts\opendirector.exe` directly in step 3.
+   For other source installs, install from that tag using
    `python -m pip install "git+https://github.com/ThinkFlowLab/OpenDirector.git@<tag>"`,
    substituting the resolved tag, including its `v` prefix.
 3. Run `python -m pip check` and `opendirector serve` from the virtual
