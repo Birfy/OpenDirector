@@ -131,10 +131,10 @@ If macOS can’t verify OpenDirector or says it’s damaged, follow the [macOS f
 
 ### Install with AI
 
-Send the installation prompt below to your AI assistant.
+Send this prompt to an assistant with terminal access.
 
 ```text
-Install and start OpenDirector for me by following this skill: https://github.com/ThinkFlowLab/OpenDirector/blob/main/.agents/skills/install-opendirector/SKILL.md
+Install and start OpenDirector using https://github.com/ThinkFlowLab/OpenDirector/blob/main/skills/opendirector/SKILL.md
 ```
 
 ### Manual installation

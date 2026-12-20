@@ -131,10 +131,10 @@ https://github.com/user-attachments/assets/11babc03-e35c-40e7-b5f6-7d476b6bf11a
 
 ### 一句话安装
 
-把下面的安装指令发给你的 AI 助手。
+把下面这句话发给能使用终端的 AI 助手。
 
 ```text
-请按照这个 skill 帮我安装并启动 OpenDirector：https://github.com/ThinkFlowLab/OpenDirector/blob/main/.agents/skills/install-opendirector/SKILL.md
+请按这个技能安装并启动 OpenDirector。https://github.com/ThinkFlowLab/OpenDirector/blob/main/skills/opendirector/SKILL.md
 ```
 
 ### 手动安装
