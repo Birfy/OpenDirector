@@ -56,21 +56,33 @@ COMMAND_CONFLICT_ZH = (
 )
 
 
-def _command_conflict(call_id: str) -> ToolResult:
-    receipt_command = None
-    if call_id.startswith('cli:'):
-        raw = call_id.removeprefix('cli:')
-        try:
-            receipt_command = f'opendirector receipt show {UUID(raw)}'
-        except ValueError:
-            receipt_command = None
-    guidance = (
+DUPLICATE_PROJECT_CONFLICT_ZH = '该工程标识已经使用。'
+
+
+def _command_conflict_receipt_command(call_id: str) -> str | None:
+    if not call_id.startswith('cli:'):
+        return None
+    raw = call_id.removeprefix('cli:')
+    try:
+        return f'opendirector receipt show {UUID(raw)}'
+    except ValueError:
+        return None
+
+
+def _command_conflict_guidance(call_id: str) -> str:
+    receipt_command = _command_conflict_receipt_command(call_id)
+    return (
         f'Reuse an operation ID only for identical retries. Omit --operation-id or pass a new UUID for changed input, '
         f'or run `{receipt_command}` to inspect the original operation receipt.'
         if receipt_command else
         'Reuse a call ID only for identical retries. Use a new call ID for changed input, '
         'or query receipt.get with the commandId from the original tool result to inspect its receipt.'
     )
+
+
+def _command_conflict(call_id: str) -> ToolResult:
+    receipt_command = _command_conflict_receipt_command(call_id)
+    guidance = _command_conflict_guidance(call_id)
     value: dict[str, JsonValue] = {
         'error': COMMAND_CONFLICT_ZH,
         'code': 'command_conflict',
@@ -155,6 +167,7 @@ READ_AND_PLANNING_TOOLS = frozenset({
     'voice_list',
     'timeline_package_export',
     'asset_download',
+    'skill_content',
     'motion_skills',
     'motion_skill_read',
     'motion_scene',
@@ -199,7 +212,7 @@ def _query_type(name, arguments) -> str | None:
 
 def _read_only(name, arguments) -> bool:
     return (
-        name in {'motion_skills', 'motion_skill_read', 'motion_scene', 'read_project', 'voice_list'} and isinstance(arguments, dict)
+        name in {'skill_content', 'motion_skills', 'motion_skill_read', 'motion_scene', 'read_project', 'voice_list'} and isinstance(arguments, dict)
         or _query_type(name, arguments) in READ_ONLY_QUERIES
     )
 
@@ -420,6 +433,7 @@ class ToolGateway:
                     self.run.runtime if self.run.config is None else None,
                     self.execution_directory, **({'runtime_model': self.run.runtime_model, 'thinking': self.run.thinking}
                         if name in {'prompt_optimize', 'workshop'} else {}),
+                    **({'skill_catalog': self.run.skills} if name == 'skill_content' else {}),
                     **({'stop_event': self.stop_event} if name in {'motion_inspect', 'motion_render'} else {}),
                     **({'motion_inspect_session': self.motion_inspect_session} if name == 'motion_inspect' else {}))
                 if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):
@@ -464,6 +478,10 @@ class ToolGateway:
                     retryable=retryable,
                     release_id=not retryable and bool(getattr(failure, '_invalid_tool_input', False)))
             except (ProjectError, ValueError, KeyError, OSError, UnicodeError) as failure:
+                if (name == 'execute_command' and call_id.startswith('cli:')
+                        and isinstance(failure, ProjectError) and failure.code == 'command_conflict'
+                        and str(failure) != DUPLICATE_PROJECT_CONFLICT_ZH):
+                    return _command_conflict(call_id)
                 details = {'error': str(failure)}
                 if isinstance(failure, ProjectError):
                     details['code'] = failure.code
