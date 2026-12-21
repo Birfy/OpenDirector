@@ -72,6 +72,13 @@ def test_folders_use_manual_choices_only_after_restart_and_clear_to_environment(
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'current'))
     monkeypatch.setenv('HF_HOME', str(tmp_path / 'home'))
     monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'weights'))
+    from opendirector.local_h3.moss_runtime import MossManager
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path / 'old runtime'))
+    runtime = tmp_path / 'new runtime'
+    runtime.mkdir()
+    original_weight = tmp_path / 'weights' / 'old.bin'
+    original_weight.parent.mkdir()
+    original_weight.write_bytes(b'old')
     projects = tmp_path / 'new projects'
     models = tmp_path / 'new models'
     projects.mkdir()
@@ -88,6 +95,11 @@ def test_folders_use_manual_choices_only_after_restart_and_clear_to_environment(
         assert saved['OPENDIRECTOR_ROOT']['next'] == str(projects.resolve())
         assert saved['HF_HOME']['nextCache'] == str(models.resolve() / 'hub')
         assert saved['HF_HOME']['nextSource'] == 'user'
+        assert saved['COMFY_RUNTIME_ROOT'] == original['COMFY_RUNTIME_ROOT']
+        changed = client.put(url, json={'key': 'COMFY_RUNTIME_ROOT', 'path': str(runtime)}).json()
+        assert changed['COMFY_RUNTIME_ROOT']['source'] == 'OPENDIRECTOR_LOCAL_MODELS_ROOT'
+        assert changed['COMFY_RUNTIME_ROOT']['next'] == str(runtime.resolve())
+        assert MossManager().layout.root == tmp_path / 'old runtime' / 'local-moss-sft'
         assert saved["HF_HOME"]["restartRequired"] and saved["HF_HOME"]["change"] == "folder"
         assert data_root() == (tmp_path / 'current').resolve()
         assert huggingface_paths() == (tmp_path / 'home', tmp_path / 'weights')
@@ -97,6 +109,13 @@ def test_folders_use_manual_choices_only_after_restart_and_clear_to_environment(
         assert client.app.state.project_store.root == projects.resolve() / 'projects'
         assert client.app.state.project_store.database.is_file()
         assert huggingface_paths() == (models.resolve(), models.resolve() / 'hub')
+        assert MossManager().layout.root == runtime.resolve() / 'local-moss-sft'
+        layout = MossManager().layout
+        assert layout.models == models.resolve() / 'hub'
+        layout.ensure()
+        assert (runtime / 'local-moss-sft' / 'logs').is_dir()
+        assert original_weight.read_bytes() == b'old'
+        assert not (models / 'hub' / 'old.bin').exists()
         active = client.get(url).json()
         assert active['OPENDIRECTOR_ROOT']['source'] == active['HF_HOME']['cacheSource'] == 'user'
         assert client.put(url, json={'key': 'OPENDIRECTOR_ROOT', 'path': None}).is_success
@@ -104,9 +123,13 @@ def test_folders_use_manual_choices_only_after_restart_and_clear_to_environment(
         assert cleared['HF_HOME']['current'] == str(models.resolve())
         assert cleared['HF_HOME']['nextCacheSource'] == 'HF_HUB_CACHE'
         assert cleared['OPENDIRECTOR_ROOT']['nextSource'] == 'OPENDIRECTOR_ROOT'
+        reset = client.put(url, json={'key': 'COMFY_RUNTIME_ROOT', 'path': None}).json()
+        assert reset['COMFY_RUNTIME_ROOT']['nextSource'] == 'OPENDIRECTOR_LOCAL_MODELS_ROOT'
+        assert reset['COMFY_RUNTIME_ROOT']['current'] == str(runtime.resolve())
     startup_choice.cache_clear()
     assert data_root() == (tmp_path / 'current').resolve()
     assert huggingface_paths() == (tmp_path / 'home', tmp_path / 'weights')
+    assert MossManager().layout.root == (tmp_path / 'old runtime' / 'local-moss-sft').resolve()
 
 
 def test_web_picker_lists_only_folders_and_navigation_does_not_save(tmp_path, monkeypatch):
