@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Protocol
 
 from opendirector.ports.dispatch import PortsNotConfigured
+from opendirector.ports.motion_frames import MotionFrameProvider
 
 
 class InfrastructurePorts(Protocol):
@@ -50,7 +51,7 @@ class InfrastructurePorts(Protocol):
     def settings(self, repository: Path):
         """Application preference store for one data directory."""
 
-    def results(self, directory, task_id):
+    def results(self, directory, task_id, *, video_limit_mib=None):
         """Private generation-result cache for one task."""
 
     def library(self, state_dir: Path):
@@ -61,6 +62,9 @@ class InfrastructurePorts(Protocol):
 
     def library_now(self) -> str:
         """UTC timestamp used by library mutations."""
+
+    def motion_frames(self) -> MotionFrameProvider:
+        """Platform frame provider for Web Motion PNG rendering."""
 
 
 _ports: InfrastructurePorts | None = None

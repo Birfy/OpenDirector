@@ -67,9 +67,9 @@ class Point(Contract):
     y: Number = Field(default=0, description='Vertical coordinate.')
 
 
-def digest(value: Contract, *, exclude=None) -> str:
+def digest(value: Contract, *, exclude=None, context=None) -> str:
     """Stable normalized JSON identity. Persistence/idempotent replay is C03."""
-    encoded = json.dumps(value.model_dump(mode='json', exclude=exclude), ensure_ascii=False, sort_keys=True,
+    encoded = json.dumps(value.model_dump(mode='json', exclude=exclude, context=context), ensure_ascii=False, sort_keys=True,
                          separators=(',', ':'), allow_nan=False).encode()
     return hashlib.sha256(encoded).hexdigest()
 
@@ -77,6 +77,21 @@ def digest(value: Contract, *, exclude=None) -> str:
 def agent_command_id(run_id: UUID, call_id: str) -> UUID:
     """Command identity the host derives for one Agent tool call; it is also the idempotency key."""
     return uuid5(run_id, call_id)
+
+
+def agent_call_command_id(run_id: UUID, call_id: str) -> UUID:
+    """Idempotency key for one Agent tool call on the live CLI path.
+
+    A live CLI business call carries its caller-supplied operation UUID as
+    ``cli:<uuid>``; keeping that UUID lets the same command replay across turns.
+    Other calls, and malformed CLI call IDs, remain turn-scoped UUID5 identities.
+    """
+    if call_id.startswith('cli:'):
+        try:
+            return UUID(call_id.removeprefix('cli:'))
+        except ValueError:
+            pass
+    return agent_command_id(run_id, call_id)
 
 
 def unique(values, label):

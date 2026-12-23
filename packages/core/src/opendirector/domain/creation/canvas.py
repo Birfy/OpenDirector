@@ -43,7 +43,7 @@ class CanvasReferenceSources(Contract):
     pinned: PinnedReferenceSource = Field(description='Source fields for a pinned reference retaining its canvas connection.')
 
 
-CanvasKind = Literal['text', 'image', 'video', 'audio', 'file', 'group', 'timeline', 'subject', 'stack', 'tool', 'external']
+CanvasKind = Literal['text', 'image', 'video', 'audio', 'file', 'group', 'timeline', 'subject', 'stack', 'tool', 'external', 'motion', 'character_workshop']
 MediaRole = Literal['empty', 'material', 'generation']
 
 AUDIO_CARD_SIZE = (300, 112)
@@ -75,7 +75,7 @@ class GenerationSpecRef(Contract):
 class EditorRef(Contract):
     objectType: Literal['editor_document'] = Field(default='editor_document', description='Referenced business object type.')
     id: UUID = Field(description='Referenced editable document ID.')
-    kind: Literal['timeline', 'subject', 'stack', 'tool', 'director', 'layers', 'image_crop', 'media_edit'] = Field(description='Business object or media type.')
+    kind: Literal['timeline', 'subject', 'stack', 'tool', 'director', 'layers', 'image_crop', 'media_edit', 'motion', 'character_workshop'] = Field(description='Business object or media type.')
 
 
 class EmptyBinding(Contract):
@@ -137,7 +137,8 @@ class MediaCanvasItem(CanvasItemBase):
 
     @model_validator(mode='after')
     def media_role(self):
-        if self.binding.role == 'generation' and self.binding.materialOverride is not None and self.binding.materialOverride.kind != self.kind:
+        override = self.binding.materialOverride if self.binding.role == 'generation' else None
+        if override and override.kind != self.kind and not (self.kind == 'audio' and override.kind == 'video'):
             raise ValueError('A generation node can only retain an explicit output of the same kind')
         if self.binding.role == 'material' and self.binding.objectRef.kind != self.kind:
             raise ValueError('Material asset kind differs from canvas item kind')
@@ -200,6 +201,10 @@ class ToolCanvasItem(EditorCanvasItem):
     kind: Literal['tool'] = Field(description='Business object or media type.')
 
 
+class CharacterWorkshopCanvasItem(EditorCanvasItem):
+    kind: Literal['character_workshop'] = Field(description='Character replacement workshop.')
+
+
 class DirectorCanvasItem(EditorCanvasItem):
     kind: Literal['external'] = Field(description='Business object or media type.')
 
@@ -239,6 +244,10 @@ class GroupAssembly(Contract):
         return self
 
 
+class MotionCanvasItem(EditorCanvasItem):
+    kind: Literal['motion'] = Field(description='Business object or media type.')
+
+
 class GroupCanvasItem(CanvasItemBase):
     kind: Literal['group'] = Field(description='Business object or media type.')
     autoLayout: Literal['run', 'pipeline'] | None = Field(default=None, exclude_if=lambda value: value is None,
@@ -271,7 +280,7 @@ class GroupCanvasItem(CanvasItemBase):
 
 
 CanvasItem = Annotated[TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem |
-    SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | GroupCanvasItem,
+    CharacterWorkshopCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem,
     Field(discriminator='kind')]
 
 RoleAction = Literal['configure_generation', 'save_manual_text', 'upload_material', 'add_reference', 'accept_generation', 'select_result']

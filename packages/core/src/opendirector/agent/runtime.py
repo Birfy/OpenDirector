@@ -1,6 +1,7 @@
 """Runtime catalog and shared per-turn execution boundary."""
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from dataclasses import asdict, dataclass, replace
@@ -13,6 +14,7 @@ import opendirector.agent.jiuwenswarm as jiuwenswarm
 from opendirector.agent.tools import AgentTools
 from opendirector.agent.process import terminate
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.agent_runtime import structured_image_transport, supports_ask
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -24,17 +26,34 @@ class RuntimeSpec:
     modelOverride: bool
     engine: RuntimeId
     supportsSkills: bool = True
+    supportsAsk: bool = False
+    supportsStructuredImage: bool = False
+    structuredImageTransport: str | None = None
+    structuredImageTransportVersion: str = 'none'
+
+
+def _spec(runtime: RuntimeId, label: str, group: Literal['default', 'harness'], model_source: Literal['settings', 'cli'],
+          model_override: bool) -> RuntimeSpec:
+    transport = structured_image_transport(runtime)
+    return RuntimeSpec(
+        id=runtime, label=label, group=group, modelSource=model_source, modelOverride=model_override,
+        engine=runtime, supportsAsk=supports_ask(runtime),
+        supportsStructuredImage=transport is not None,
+        structuredImageTransport=transport[0] if transport else None,
+        structuredImageTransportVersion=transport[1] if transport else 'none',
+    )
 
 
 RUNTIMES = {
-    'default': RuntimeSpec(id='default', label='Default', group='default', modelSource='settings', modelOverride=False, engine='default'),
-    'opencode': RuntimeSpec(id='opencode', label='OpenCode', group='harness', modelSource='cli', modelOverride=True, engine='opencode'),
-    'jiuwenswarm': RuntimeSpec(id='jiuwenswarm', label='JiuwenSwarm', group='harness', modelSource='cli', modelOverride=True, engine='jiuwenswarm'),
-    'deepseek': RuntimeSpec(id='deepseek', label='DeepSeek Harness', group='harness', modelSource='cli', modelOverride=True, engine='deepseek'),
-    'codex': RuntimeSpec(id='codex', label='Codex', group='harness', modelSource='cli', modelOverride=True, engine='codex'),
-    'claude': RuntimeSpec(id='claude', label='Claude Code', group='harness', modelSource='cli', modelOverride=True, engine='claude'),
-    'pi': RuntimeSpec(id='pi', label='Pi', group='harness', modelSource='cli', modelOverride=True, engine='pi'),
-    'antigravity': RuntimeSpec(id='antigravity', label='Antigravity', group='harness', modelSource='cli', modelOverride=True, engine='antigravity'),
+    'default': _spec('default', 'Default', 'default', 'settings', False),
+    'opencode': _spec('opencode', 'OpenCode', 'harness', 'cli', True),
+    'jiuwenswarm': _spec('jiuwenswarm', 'JiuwenSwarm', 'harness', 'cli', True),
+    'deepseek': _spec('deepseek', 'DeepSeek Harness', 'harness', 'cli', True),
+    'codex': _spec('codex', 'Codex', 'harness', 'cli', True),
+    'claude': _spec('claude', 'Claude Code', 'harness', 'cli', True),
+    'pi': _spec('pi', 'Pi', 'harness', 'cli', True),
+    'antigravity': _spec('antigravity', 'Antigravity', 'harness', 'cli', True),
+    'workbuddy': _spec('workbuddy', 'WorkBuddy Code', 'harness', 'cli', True),
 }
 
 
@@ -76,16 +95,54 @@ def runtime_catalog() -> list[dict]:
             for spec in RUNTIMES.values()]
 
 
+_INSTALL_TTL = 30.0
+_install_cache: dict[tuple, tuple[float, str | None]] = {}
+_install_flights: dict[tuple, asyncio.Task] = {}
+
+
+async def installation_cached(name: str, *, refresh: bool = False) -> str | None:
+    spec = runtime_spec(name)
+    target = jiuwenswarm.executable if spec.engine == 'jiuwenswarm' else native.executable
+    key = (name, installation, target)
+    now = time.monotonic()
+    hit = None if refresh else _install_cache.get(key)
+    if hit and now - hit[0] < _INSTALL_TTL:
+        return hit[1]
+    flight = _install_flights.get(key)
+    if flight is None or flight.done():
+        async def compute() -> str | None:
+            value = await asyncio.to_thread(installation, name)
+            _install_cache[key] = (time.monotonic(), value)
+            return value
+        flight = asyncio.create_task(compute())
+        _install_flights[key] = flight
+    if hit:
+        return hit[1]
+    try:
+        return await asyncio.wait_for(asyncio.shield(flight), 5)
+    except TimeoutError:
+        return None
+
+
+async def runtime_catalog_cached() -> list[dict]:
+    specs = list(RUNTIMES.values())
+    executables = await asyncio.gather(*(installation_cached(spec.id) for spec in specs))
+    return [{**asdict(spec), 'available': exe is not None}
+            for spec, exe in zip(specs, executables)]
+
+
 async def runtime_readiness(engine: str) -> str:
     """Probe one engine. Installation is decided once, by `installation`."""
-    executable = installation(engine)
+    executable = await installation_cached(engine, refresh=engine == 'deepseek')
     if executable is None:
         return 'not_installed'
     if engine == 'deepseek':
         from opendirector.agent.deepseek import model_choices
         try:
-            return 'ready' if await model_choices() else 'needs_configuration'
-        except ProjectError:
+            return 'ready' if await model_choices(binary=executable) else 'needs_configuration'
+        except ProjectError as error:
+            return 'needs_login' if error.status == 401 else 'unknown'
+        except OSError:
             return 'unknown'
     if engine == 'jiuwenswarm':
         return await jiuwenswarm.readiness(executable)
@@ -96,16 +153,25 @@ async def runtime_readiness(engine: str) -> str:
         from opendirector.agent.antigravity import readiness as antigravity_readiness
         return await antigravity_readiness(executable)
     if engine == 'opencode':
-        return 'ready'
-    args = ['--version'] if engine == 'default' else ['login', 'status'] if engine == 'codex' else ['auth', 'status', '--json']
+        return 'ready' if await native.git_available() else 'unknown'
+    if engine == 'default':
+        if native.bundled_engine() == 'opencode' and not await native.git_available():
+            return 'unknown'
+        args, env = native.version_command(str(executable))
+    else:
+        probe = (['login', 'status'] if engine == 'codex'
+                 else ['-p', '--max-turns', '0', '--output-format', 'json', '--no-session-persistence', 'ping'] if engine == 'workbuddy'
+                 else ['auth', 'status', '--json'])
+        args = [str(executable), *probe]
+        env = None
     try:
         process = await asyncio.create_subprocess_exec(
-            str(executable), *args, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
+            *args, env=env, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, start_new_session=True)
     except OSError:
         return 'unknown'
     try:
-        output, _ = await asyncio.wait_for(process.communicate(), 5)
+        output, error = await asyncio.wait_for(process.communicate(), 30 if engine == 'workbuddy' else 5)
         if engine == 'default':
             return 'ready' if process.returncode == 0 and output.strip() else 'unknown'
         if engine == 'claude':
@@ -114,6 +180,11 @@ async def runtime_readiness(engine: str) -> str:
             except (ValueError, KeyError, TypeError):
                 return 'unknown'
             return 'ready' if logged_in is True else 'needs_login'
+        if engine == 'workbuddy':
+            text = (output + error).decode('utf-8', 'replace')
+            if 'Authentication required' in text:
+                return 'needs_login'
+            return 'ready' if process.returncode == 0 else 'unknown'
         return 'ready' if process.returncode == 0 else 'needs_login'
     except TimeoutError:
         return 'unknown'
@@ -124,7 +195,7 @@ async def runtime_readiness(engine: str) -> str:
 async def configured_runtimes() -> list[dict]:
     engines = tuple(RUNTIMES)
     states = dict(zip(engines, await asyncio.gather(*(runtime_readiness(engine) for engine in engines))))
-    return [{**item, 'status': states[item['engine']]} for item in runtime_catalog()]
+    return [{**item, 'status': states[item['engine']]} for item in await runtime_catalog_cached()]
 
 
 async def resolve_runtime_model(runtime: str, model: str | None) -> str | None:
@@ -146,6 +217,8 @@ class AgentRuntimes:
         runtime_spec(run.runtime)
         if run.runtime == 'codex' and not run.runtime_model:
             run = replace(run, runtime_model=await resolve_runtime_model(run.runtime, run.runtime_model))
+            if run.runtime_model:
+                yield {'type': 'model', 'model': run.runtime_model}
         gateway = ToolGateway(self.business, run)
         try:
             adapter = self.jiuwenswarm if run.runtime == 'jiuwenswarm' else self.adapter

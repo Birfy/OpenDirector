@@ -18,6 +18,11 @@ from pathlib import Path
 import time
 
 TERMINAL = frozenset({'complete', 'failed', 'interrupted'})
+AUDIT_MAX_BYTES = 16 * 1024
+_AUDIT_SECTIONS = frozenset({'memory', 'attachment'})
+_AUDIT_LIST_KEYS = ('candidates', 'omitted', 'selected', 'cards', 'observations')
+_MAX_AUDIT_ITEMS = 64
+_MAX_AUDIT_STRING = 512
 
 
 def note(ledger, event):
@@ -62,15 +67,95 @@ def summary(ledger, turn_seconds=None):
             'p50Seconds': _percentile(durations, 0.5), 'p90Seconds': _percentile(durations, 0.9)}
 
 
-def write(directory, turn_id, ledger, turn_seconds):
-    """Persist the turn's raw numbers, never at the cost of the turn itself."""
-    if not ledger:
+def _sanitize_audit(value, depth=0):
+    if depth > 6:
         return None
-    path = Path(directory) / 'agent-runs' / 'timing' / f'{turn_id}.json'
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return value if len(value) <= _MAX_AUDIT_STRING else value[:_MAX_AUDIT_STRING - 1] + '…'
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return '[omitted bytes]'
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_audit(item, depth + 1) for item in list(value)[:_MAX_AUDIT_ITEMS]]
+    if isinstance(value, dict):
+        return {str(key)[:_MAX_AUDIT_STRING]: _sanitize_audit(item, depth + 1)
+                for key, item in list(value.items())[:_MAX_AUDIT_ITEMS]}
+    return str(value)[:_MAX_AUDIT_STRING]
+
+
+def _audit_size(value) -> int:
+    return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+
+
+def _bounded_audit(audit):
+    if not isinstance(audit, dict):
+        return {}
+    sections = {}
+    for key, value in audit.items():
+        if key not in _AUDIT_SECTIONS or not isinstance(value, dict) or not value:
+            continue
+        sanitized = _sanitize_audit(value)
+        if any(isinstance(value.get(item), list) and len(value[item]) > _MAX_AUDIT_ITEMS
+               for item in _AUDIT_LIST_KEYS):
+            sanitized['truncated'] = True
+        sections[key] = sanitized
+    if not sections:
+        return {}
+    for _ in range(128):
+        if _audit_size(sections) <= AUDIT_MAX_BYTES:
+            return sections
+        options = []
+        for section, payload in sections.items():
+            for key in _AUDIT_LIST_KEYS:
+                value = payload.get(key)
+                if isinstance(value, list) and value:
+                    options.append((len(value), _audit_size(value), section, key))
+        if not options:
+            break
+        _, _, section, key = max(options)
+        payload = sections[section]
+        value = payload[key]
+        payload[key] = value[:max(0, len(value) // 2)]
+        payload['truncated'] = True
+    return {}
+
+
+def write(directory, turn_id, ledger, turn_seconds, *, details=None, audit=None):
+    """Persist the turn's raw numbers, never at the cost of the turn itself."""
+    bounded_audit = _bounded_audit(audit) if audit else {}
+    if not ledger and not details and not bounded_audit:
+        return None
+    root = Path(directory)
+    if not root.is_dir():
+        return None
+    runs_dir = root / 'agent-runs'
+    timing_dir = runs_dir / 'timing'
+    path = timing_dir / f'{turn_id}.json'
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({'summary': summary(ledger, turn_seconds),
-                                    'calls': list(ledger.values())}, ensure_ascii=False), encoding='utf-8')
+        measured = summary(ledger, turn_seconds)
+        if details:
+            measured.update(details)
+        payload = {'summary': measured, 'calls': list(ledger.values())}
+        if bounded_audit:
+            payload.update(bounded_audit)
+        runs_dir.mkdir(exist_ok=True)
+        timing_dir.mkdir(exist_ok=True)
+        path.write_text(json.dumps(payload, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
         return path
     except OSError:
         return None
+
+
+def read(directory, turn_id):
+    """Read one turn's stored measurement and audit without writing or locking."""
+    path = Path(directory) / 'agent-runs' / 'timing' / f'{turn_id}.json'
+    try:
+        raw = path.read_text(encoding='utf-8')
+    except OSError:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
