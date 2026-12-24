@@ -214,6 +214,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
         app.include_router(linked_routes(linked_imports, desktop_media[1]))
     app.state.event_hub = event_hub
     creation_generation.publish_phase = event_hub.publish_job_phase
+    creation_generation.publish_activity = event_hub.publish_job_activity
     app.include_router(update_routes(store.state_dir, desktop_updates))
     app.include_router(creation_routes(creation_projects, creation_generation,
         prompt_optimization, event_hub=event_hub, workshop=character_workshop, linked_imports=linked_imports))
