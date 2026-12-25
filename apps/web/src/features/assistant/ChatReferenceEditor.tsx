@@ -110,6 +110,7 @@ export interface ChatReferenceEditorHandle {
     range?: Caret,
     deduplicate?: boolean,
     instruction?: DraftInstruction,
+    pendingConfirm?: boolean,
   ) => boolean;
   /** Resolve after the current IME composition ends (or immediately). */
   whenNotComposing: (signal?: AbortSignal) => Promise<void>;
@@ -497,13 +498,16 @@ export function ChatReferenceEditor({
     at = rangeRef.current ?? caret(),
     deduplicate = false,
     instruction?: DraftInstruction,
+    pendingConfirm = false,
   ) {
     try {
-      const clamped = confirmInsertCaret(at.end, editingText(current.current).length);
-      const liveCaret = caret();
+      const target = pendingConfirm
+        ? confirmInsertCaret(at, editingText(current.current).length)
+        : at;
+      const liveCaret = pendingConfirm && root.current ? selection(root.current) : null;
       const next = referenceInsertion(
         instruction?.refresh ? currentReferences(current.current, added) : current.current,
-        clamped,
+        target,
         added,
         latest.current.assets,
         rules,
@@ -518,11 +522,10 @@ export function ChatReferenceEditor({
         next.content = editContent(next.content, next.caret, suffix);
         const end = next.caret.end + editingText(suffix).length;
         next.caret = { start: end, end };
-      } else {
-        // Keep the user's live caret when they typed after the click (#949).
+      } else if (pendingConfirm) {
         next.caret = confirmRestoreCaret(
-          clamped.end,
-          Math.max(0, next.caret.end - clamped.end),
+          target.end,
+          Math.max(0, next.caret.end - target.end),
           liveCaret,
           next.caret,
         );
@@ -532,11 +535,15 @@ export function ChatReferenceEditor({
       setRange(null);
       dismissed.current = null;
       const restore = next.caret;
-      // Do not steal focus when the user moved it elsewhere during prepare (#949).
       requestAnimationFrame(() => {
-        if (!alive.current || !root.current) return;
-        if (shouldRestoreEditorFocus(document.activeElement, root.current))
-          focus(restore);
+        if (!alive.current) return;
+        if (
+          pendingConfirm &&
+          root.current &&
+          !shouldRestoreEditorFocus(document.activeElement, root.current)
+        )
+          return;
+        focus(restore);
       });
       return true;
     } catch (error) {

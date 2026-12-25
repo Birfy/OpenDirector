@@ -253,7 +253,6 @@ export function AssistantPanel({
     onAgentModel?.(documentId, chat.loaded && !chat.changing ? assistantModelSelection(value, chat.agent?.id) : null);
   }, [documentId, chat.loaded, chat.changing, chat.agent?.id, value.runtime, value.runtimeModel,
     value.thinking, value.builtinModelThinking, onAgentModel]);
-  // Keep the composer typeable while pending references are prepared (#949).
   const editorLocked = composerEditorLocked({
     readOnly,
     browsing,
@@ -448,10 +447,8 @@ export function AssistantPanel({
           return false;
         }
         if (!unchanged()) return false;
-        // insert() clamps against the live editor draft, so concurrent typing
-        // stays after the reference at the original click caret (#949).
         if (!editor.current?.insert(added, { start: end, end }, !instruction || !!refresh,
-          instruction ? { text: instruction, skill, refresh } : undefined))
+          instruction ? { text: instruction, skill, refresh } : undefined, true))
           return false;
         pendingReferences.consume(batch.id);
         return true;
@@ -896,6 +893,7 @@ export function AssistantPanel({
           inert={readOnly}
           onSubmit={(event) => {
             event.preventDefault();
+            if (confirming.current || checkingReferences || chat.adding) return;
             pendingReferences.cancel();
             nearBottom.current = true;
             void chat.send();
@@ -1076,6 +1074,7 @@ export function AssistantPanel({
             onChange={chat.setContent}
             onPasteFiles={(files) => void upload(files)}
             onSubmit={() => {
+              if (confirming.current || checkingReferences || chat.adding) return;
               nearBottom.current = true;
               pendingReferences.cancel();
               void chat.send();

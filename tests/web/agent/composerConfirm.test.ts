@@ -41,7 +41,7 @@ function insertWithConcurrentTyping(
   clickEnd: number,
   typed: string,
 ) {
-  const at = confirmInsertCaret(clickEnd, editingText(before).length);
+  const at = confirmInsertCaret({ start: clickEnd, end: clickEnd }, editingText(before).length);
   const draft = typed
     ? editContent(before, at, [{ type: "text", text: typed }])
     : before;
@@ -150,11 +150,11 @@ test("pendingConfirmStillValid — concurrent draft typing does not cancel confi
   }
 });
 
-test("confirmInsertCaret — clamps into a shortened draft and keeps growth after the click", () => {
-  assert.deepEqual(confirmInsertCaret(0, 0), { start: 0, end: 0 });
-  assert.deepEqual(confirmInsertCaret(5, 3), { start: 3, end: 3 });
-  assert.deepEqual(confirmInsertCaret(2, 10), { start: 2, end: 2 });
-  assert.deepEqual(confirmInsertCaret(-1, 4), { start: 0, end: 0 });
+test("confirmInsertCaret — clamps the pending-confirm click caret into a shortened draft", () => {
+  assert.deepEqual(confirmInsertCaret({ start: 0, end: 0 }, 0), { start: 0, end: 0 });
+  assert.deepEqual(confirmInsertCaret({ start: 5, end: 5 }, 3), { start: 3, end: 3 });
+  assert.deepEqual(confirmInsertCaret({ start: 2, end: 2 }, 10), { start: 2, end: 2 });
+  assert.deepEqual(confirmInsertCaret({ start: -1, end: 4 }, 4), { start: 0, end: 4 });
 });
 
 test("confirmRestoreCaret — keeps the live typing caret after the inserted reference", () => {
@@ -163,9 +163,54 @@ test("confirmRestoreCaret — keeps the live typing caret after the inserted ref
     { start: 6, end: 6 },
   );
   assert.deepEqual(
-    confirmRestoreCaret(3, 2, { start: 1, end: 1 }, { start: 5, end: 5 }),
+    confirmRestoreCaret(3, 2, { start: 3, end: 3 }, { start: 5, end: 5 }),
     { start: 5, end: 5 },
   );
+});
+
+test("confirmRestoreCaret — a live caret before the insertion point stays where the user moved it", () => {
+  assert.deepEqual(
+    confirmRestoreCaret(3, 2, { start: 1, end: 1 }, { start: 5, end: 5 }),
+    { start: 1, end: 1 },
+  );
+  assert.deepEqual(
+    confirmRestoreCaret(3, 1, { start: 1, end: 4 }, { start: 4, end: 4 }),
+    { start: 1, end: 5 },
+  );
+  assert.deepEqual(
+    confirmRestoreCaret(3, 1, null, { start: 4, end: 4 }),
+    { start: 4, end: 4 },
+  );
+});
+
+test("regular insert keeps the @ mention range so choosing a mention replaces the @", () => {
+  const typed: ReferenceContent = [{ type: "text", text: "@" }];
+  const mentionRange = { start: 0, end: 1 };
+  const inserted = referenceInsertion(typed, mentionRange, [asset], [], CHAT_REFERENCE_RULES);
+  assert.equal(editingText(inserted.content), "￼");
+  assert.match(
+    editorSource,
+    /const target = pendingConfirm\s*\? confirmInsertCaret\(at, editingText\(current\.current\)\.length\)\s*: at;/,
+    "only pending canvas confirmation may clamp the click caret; regular inserts keep at.start",
+  );
+  assert.doesNotMatch(
+    editorSource,
+    /confirmInsertCaret\(at\.end,/,
+    "insert must not collapse every range to at.end",
+  );
+});
+
+test("regular insert over a selection replaces the selected text", () => {
+  const draft: ReferenceContent = [{ type: "text", text: "hello world" }];
+  const inserted = referenceInsertion(draft, { start: 6, end: 11 }, [asset], [], CHAT_REFERENCE_RULES);
+  assert.equal(editingText(inserted.content), "hello ￼");
+});
+
+test("Enter and form submit do not cancel a pending canvas confirmation", () => {
+  const guards = panelSource.match(
+    /if \(confirming\.current \|\| checkingReferences \|\| chat\.adding\) return;/g,
+  );
+  assert.equal(guards?.length, 2, "both Enter onSubmit and form submit must ignore sends while confirmation is in flight");
 });
 
 test("shouldRestoreEditorFocus — does not steal focus from another control", () => {
