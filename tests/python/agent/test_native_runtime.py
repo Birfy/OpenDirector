@@ -1122,7 +1122,6 @@ time.sleep(300)
 
 
 def test_unanswered_model_timeout_ends_the_turn_without_silent_retries(tmp_path, monkeypatch):
-    """A first-byte timeout must end the live turn instead of letting the harness retry."""
     monkeypatch.setenv('OPENDIRECTOR_MODEL_READ_TIMEOUT', '0.3')
     count = tmp_path / 'requests.txt'
     count.write_text('0')
@@ -1194,7 +1193,6 @@ def test_unanswered_model_timeout_ends_the_turn_without_silent_retries(tmp_path,
     finally:
         stop.set()
         server.close()
-
 
 
 def _plain_line_run(tmp_path, monkeypatch, source, config=None, runtime='opencode'):
@@ -1658,4 +1656,3 @@ ctypes.windll.kernel32.ExitProcess(0xc0000142)
             assert result.result().returncode == 126
             assert b'0xc0000142' in result.result().stderr
         assert calls.read_text().splitlines() == ['started']
-

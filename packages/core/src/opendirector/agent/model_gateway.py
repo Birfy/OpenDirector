@@ -168,7 +168,6 @@ def _merge_usage(previous: dict[str, int] | None, observed: dict[str, int] | Non
     return merged
 
 
-
 DEFAULT_MODEL_READ_TIMEOUT = 120.0
 DEFAULT_MODEL_WRITE_POOL_TIMEOUT = 120.0
 DEFAULT_MODEL_CONNECT_TIMEOUT = 15.0
@@ -176,7 +175,6 @@ UNANSWERED_MODEL_ERROR = "模型在限定时间内没有返回数据，本轮已
 
 
 def model_read_timeout(raw: str | None = None) -> float:
-    """Seconds allowed for the whole upstream read. Default 120; mid-stream stalls count."""
     value = os.environ.get("OPENDIRECTOR_MODEL_READ_TIMEOUT") if raw is None else raw
     if value is None:
         return DEFAULT_MODEL_READ_TIMEOUT
@@ -190,7 +188,6 @@ def model_read_timeout(raw: str | None = None) -> float:
 
 
 def is_model_read_timeout(failure: BaseException) -> bool:
-    """True only for genuine upstream read timeouts, not connect/write/HTTP errors."""
     return isinstance(failure, httpx.ReadTimeout)
 
 
@@ -374,13 +371,10 @@ class ModelGateway:
                     self.trace("model.request", request_id, payload=self._traced_payload(payload))
                 usage: dict[str, int] | None = None
                 response_status = 0
-            # Upstream read uses its own deadline; do not let the inbound parse
-            # bound (180s) cap a longer configured model read timeout.
             async with httpx.AsyncClient(
                 transport=self.transport,
                 event_hooks=MODEL_HTTP_HOOKS,
                 trust_env=trust_environment(url, config=self.config),
-                # Override only read; keep the historical 120s write/pool defaults.
                 timeout=httpx.Timeout(
                     DEFAULT_MODEL_WRITE_POOL_TIMEOUT,
                     connect=DEFAULT_MODEL_CONNECT_TIMEOUT,
