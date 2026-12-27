@@ -39,7 +39,7 @@ import {
 import {
   confirmInsertCaret,
   confirmRestoreCaret,
-  shouldRestoreEditorFocus,
+  shouldReplayPendingConfirmFocus,
 } from "./composerConfirm.ts";
 import { presetPart, withoutPresetParts, withPresetPart } from "./promptSkill.ts";
 import type { ReferenceRules } from "./chatReferenceInsertion.ts";
@@ -534,15 +534,25 @@ export function ChatReferenceEditor({
       rangeRef.current = null;
       setRange(null);
       dismissed.current = null;
-      const restore = next.caret;
+      const publishedContent = current.current;
+      const restore = saved.current;
       requestAnimationFrame(() => {
         if (!alive.current) return;
-        if (
-          pendingConfirm &&
-          root.current &&
-          !shouldRestoreEditorFocus(document.activeElement, root.current)
-        )
-          return;
+        if (pendingConfirm) {
+          if (
+            !root.current ||
+            document.activeElement === root.current ||
+            !shouldReplayPendingConfirmFocus({
+              active: document.activeElement,
+              editor: root.current,
+              publishedContent,
+              currentContent: current.current,
+              publishedCaret: restore,
+              currentCaret: saved.current,
+            })
+          )
+            return;
+        }
         focus(restore);
       });
       return true;
