@@ -4,11 +4,13 @@ export function composerEditorLocked(state: {
   loaded: boolean;
   sending: boolean;
   started: boolean;
+  submittingDecision?: boolean;
 }): boolean {
   return (
     state.readOnly ||
     state.browsing ||
     !state.loaded ||
+    Boolean(state.submittingDecision) ||
     (state.sending && !state.started)
   );
 }
@@ -54,9 +56,24 @@ export function shouldRestoreEditorFocus(
   active: Element | null,
   editor: Element | null,
 ): boolean {
-  if (!editor) return false;
-  if (active === editor) return true;
+  if (!editor || active === editor) return false;
   const doc = editor.ownerDocument;
   if (!active || active === doc.body) return true;
   return false;
+}
+
+export function shouldReplayPendingConfirmFocus(state: {
+  active: Element | null;
+  editor: Element | null;
+  publishedContent: unknown;
+  currentContent: unknown;
+  publishedCaret: { start: number; end: number };
+  currentCaret: { start: number; end: number };
+}): boolean {
+  if (!shouldRestoreEditorFocus(state.active, state.editor)) return false;
+  if (state.currentContent !== state.publishedContent) return false;
+  return (
+    state.currentCaret.start === state.publishedCaret.start &&
+    state.currentCaret.end === state.publishedCaret.end
+  );
 }
