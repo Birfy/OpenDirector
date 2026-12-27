@@ -187,10 +187,6 @@ def model_read_timeout(raw: str | None = None) -> float:
     return seconds
 
 
-def is_model_read_timeout(failure: BaseException) -> bool:
-    return isinstance(failure, httpx.ReadTimeout)
-
-
 def unanswered_model_failure(error_name: str) -> ProjectError:
     logger.info("Ending the turn after an unanswered model request (%s)", error_name)
     return ProjectError(UNANSWERED_MODEL_ERROR, 504, code="model_read_timeout")
@@ -484,7 +480,7 @@ class ModelGateway:
                 if (
                     forwarded_bytes == 0
                     and self.on_unanswered_failure is not None
-                    and is_model_read_timeout(failure)
+                    and isinstance(failure, httpx.ReadTimeout)
                 ):
                     with suppress(Exception):
                         self.on_unanswered_failure(type(failure).__name__)
