@@ -202,9 +202,14 @@ try {
     (v) => v.generationSpecs.find((s) => s.id === specId)?.parameters.videoMode === "reference",
     "reference mode saved",
   );
-  await mode.selectOption("first-last");
-  await expectRoles(ordered("first_frame", "last_frame"), "first-last restored");
-  await until(slots, (v) => v[0] === pinned(0) && v[1] === pinned(1), "slots after round trip");
+
+  await page.reload();
+  await page.getByText("已保存到本机", { exact: true }).waitFor({ state: "attached" });
+  await open();
+  const modeAfterReload = page.getByLabel("视频创作模式", { exact: true });
+  await modeAfterReload.selectOption("first-last");
+  await expectRoles(ordered("last_frame", "first_frame"), "first-last restored");
+  await until(slots, (v) => v[0] === pinned(1) && v[1] === pinned(0), "slots after round trip");
   assert.equal(
     (await snapshot()).generationSpecs.find((s) => s.id === specId).parameters.videoMode,
     "first_frame",
@@ -213,8 +218,8 @@ try {
   await page.reload();
   await page.getByText("已保存到本机", { exact: true }).waitFor({ state: "attached" });
   await open();
-  await until(slots, (v) => v[0] === pinned(0) && v[1] === pinned(1), "slots after reload");
-  assert.deepEqual(await roles(), ordered("first_frame", "last_frame"));
+  await until(slots, (v) => v[0] === pinned(1) && v[1] === pinned(0), "slots after reload");
+  assert.deepEqual(await roles(), ordered("last_frame", "first_frame"));
   assert.deepEqual(errors, []);
   console.log("pinned frame slots ok");
 } catch (error) {

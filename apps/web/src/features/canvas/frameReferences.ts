@@ -26,11 +26,30 @@ export function effectiveResolution(settings: { resolution?: string }, rules?: I
 }
 
 export function frameRatios(
-  settings: Pick<GenerationSettings, "videoMode"> & Partial<Pick<GenerationSettings, "resolution" | "firstFrameNodeId" | "lastFrameNodeId">>,
+  settings: Pick<GenerationSettings, "videoMode"> &
+    Partial<
+      Pick<
+        GenerationSettings,
+        | "resolution"
+        | "firstFrameNodeId"
+        | "lastFrameNodeId"
+        | "firstFrameReferenceId"
+        | "lastFrameReferenceId"
+      >
+    >,
   rules?: InputRules,
   hasFrame = false,
 ) {
-  if (settings.videoMode !== "first-last" || !(settings.firstFrameNodeId || settings.lastFrameNodeId || hasFrame))
+  if (
+    settings.videoMode !== "first-last" ||
+    !(
+      settings.firstFrameNodeId ||
+      settings.lastFrameNodeId ||
+      settings.firstFrameReferenceId ||
+      settings.lastFrameReferenceId ||
+      hasFrame
+    )
+  )
     return undefined;
   const resolution = effectiveResolution(settings, rules);
   return resolution ? rules?.frameAspectRatiosByResolution?.[resolution] : undefined;
@@ -57,6 +76,8 @@ export function normalizeVideoFrameMode(
       videoMode: "reference",
       firstFrameNodeId: undefined,
       lastFrameNodeId: undefined,
+      firstFrameReferenceId: undefined,
+      lastFrameReferenceId: undefined,
     };
   return settings;
 }
@@ -247,11 +268,38 @@ export function frameSlotValue(settings: GenerationSettings, slot: FrameSlot) {
 export function frameSlotPatch(
   slot: FrameSlot,
   value: string,
+  settings?: Pick<
+    GenerationSettings,
+    | "firstFrameNodeId"
+    | "lastFrameNodeId"
+    | "firstFrameReferenceId"
+    | "lastFrameReferenceId"
+  >,
+  protocol?: ModelConfig["protocol"],
 ): Partial<GenerationSettings> {
   const [node, reference] = SLOT_FIELDS[slot];
-  return value.startsWith(PINNED_FRAME_PREFIX)
-    ? { [node]: "", [reference]: value.slice(PINNED_FRAME_PREFIX.length) }
-    : { [node]: value, [reference]: "" };
+  const otherSlot: FrameSlot = slot === "first" ? "last" : "first";
+  const [otherNode, otherReference] = SLOT_FIELDS[otherSlot];
+  if (value.startsWith(PINNED_FRAME_PREFIX)) {
+    const refId = value.slice(PINNED_FRAME_PREFIX.length);
+    return {
+      [node]: "",
+      [reference]: refId,
+      ...(settings && refId && settings[otherReference] === refId
+        ? { [otherNode]: "", [otherReference]: "" }
+        : {}),
+    };
+  }
+  return {
+    [node]: value,
+    [reference]: "",
+    ...(protocol === "runninghub" &&
+    settings &&
+    value &&
+    settings[otherNode] === value
+      ? { [otherNode]: "", [otherReference]: "" }
+      : {}),
+  };
 }
 
 export function swapFramePatch(

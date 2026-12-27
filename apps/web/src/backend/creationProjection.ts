@@ -138,6 +138,81 @@ function importKey(kind: Asset["kind"], content: string, identity = "", previous
   return `${identity}:${previous}:${kind}:${content}`;
 }
 
+type RememberedFrameSlots = Partial<
+  Pick<
+    GenerationSettings,
+    | "firstFrameNodeId"
+    | "lastFrameNodeId"
+    | "firstFrameReferenceId"
+    | "lastFrameReferenceId"
+  >
+>;
+const FRAME_SLOTS_STORAGE_PREFIX = "opendirector.frameSlots.v1.";
+const rememberedFrameSlotsMemory = new Map<
+  string,
+  Record<string, RememberedFrameSlots>
+>();
+
+function readRememberedFrameSlots(
+  projectId: string,
+): Record<string, RememberedFrameSlots> {
+  const key = FRAME_SLOTS_STORAGE_PREFIX + projectId;
+  try {
+    const raw = globalThis.localStorage?.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+        return parsed as Record<string, RememberedFrameSlots>;
+    }
+  } catch {}
+  return { ...(rememberedFrameSlotsMemory.get(projectId) ?? {}) };
+}
+
+function writeRememberedFrameSlots(
+  projectId: string,
+  slots: Record<string, RememberedFrameSlots>,
+) {
+  const cleaned: Record<string, RememberedFrameSlots> = {};
+  for (const [nodeId, entry] of Object.entries(slots)) {
+    const next: RememberedFrameSlots = {};
+    for (const field of [
+      "firstFrameNodeId",
+      "lastFrameNodeId",
+      "firstFrameReferenceId",
+      "lastFrameReferenceId",
+    ] as const) {
+      if (typeof entry[field] === "string" && entry[field])
+        next[field] = entry[field];
+    }
+    if (Object.keys(next).length) cleaned[nodeId] = next;
+  }
+  if (Object.keys(cleaned).length)
+    rememberedFrameSlotsMemory.set(projectId, cleaned);
+  else rememberedFrameSlotsMemory.delete(projectId);
+  const key = FRAME_SLOTS_STORAGE_PREFIX + projectId;
+  try {
+    if (Object.keys(cleaned).length)
+      globalThis.localStorage?.setItem(key, JSON.stringify(cleaned));
+    else globalThis.localStorage?.removeItem(key);
+  } catch {}
+}
+
+function extractFrameSlots(
+  settings: GenerationSettings | undefined,
+): RememberedFrameSlots {
+  if (!settings) return {};
+  const result: RememberedFrameSlots = {};
+  for (const field of [
+    "firstFrameNodeId",
+    "lastFrameNodeId",
+    "firstFrameReferenceId",
+    "lastFrameReferenceId",
+  ] as const) {
+    if (settings[field]) result[field] = settings[field];
+  }
+  return result;
+}
+
 export class CreationProjection {
   baseline!: CanvasDocument;
   basis!: ProjectSnapshot;
@@ -828,6 +903,9 @@ export class CreationProjection {
     const currentReferenceById = new Map(
       currentReferences.map((ref) => [ref.id, ref]),
     );
+    const itemKinds = new Map(
+      snapshot.canvasItems.map((entry) => [entry.id, entry.kind]),
+    );
     document.nodes = await Promise.all(
       snapshot.canvasItems.map(async (item) => {
         const node = {
@@ -1103,6 +1181,57 @@ export class CreationProjection {
                 !node.data.settings[referenceField]
               )
                 node.data.settings[referenceField] = frame.id;
+            }
+            const remembered = readRememberedFrameSlots(snapshot.project.id);
+            if (spec.parameters.videoMode === "first_frame") {
+              const current = extractFrameSlots(node.data.settings);
+              if (Object.keys(current).length) {
+                if (!same(remembered[item.id], current)) {
+                  remembered[item.id] = current;
+                  writeRememberedFrameSlots(snapshot.project.id, remembered);
+                }
+              } else if (item.id in remembered) {
+                delete remembered[item.id];
+                writeRememberedFrameSlots(snapshot.project.id, remembered);
+              }
+            } else {
+              const saved = remembered[item.id];
+              if (saved) {
+                const activeFollowedImages = new Set(
+                  currentReferences.flatMap((ref) =>
+                    ref.targetSpecId === spec.id &&
+                    ref.binding === "follow_current" &&
+                    itemKinds.get(ref.source.id) === "image"
+                      ? [ref.source.id]
+                      : [],
+                  ),
+                );
+                const activePinnedImages = new Set(
+                  currentReferences.flatMap((ref) =>
+                    ref.targetSpecId === spec.id &&
+                    ref.binding === "pinned" &&
+                    ref.source.kind === "image"
+                      ? [ref.id]
+                      : [],
+                  ),
+                );
+                for (const [nodeField, referenceField] of [
+                  ["firstFrameNodeId", "firstFrameReferenceId"],
+                  ["lastFrameNodeId", "lastFrameReferenceId"],
+                ] as const) {
+                  if (
+                    node.data.settings[nodeField] ||
+                    node.data.settings[referenceField]
+                  )
+                    continue;
+                  const savedNode = saved[nodeField];
+                  const savedRef = saved[referenceField];
+                  if (savedNode && activeFollowedImages.has(savedNode))
+                    node.data.settings[nodeField] = savedNode;
+                  else if (savedRef && activePinnedImages.has(savedRef))
+                    node.data.settings[referenceField] = savedRef;
+                }
+              }
             }
             const pinned = currentReferences.flatMap((ref) =>
               ref.targetSpecId === spec.id &&
@@ -2645,11 +2774,39 @@ export class CreationProjection {
     // Business acknowledgement cannot be undone by a view preference failure.
     if (committedCursor !== undefined && this.client.coversCanvasSave(this.basis.eventCursor, committedCursor))
       this.basis = this.client.snapshot;
+    this.rememberFrameSlots(document);
     this.baseline = this.withMediaAvailability(document);
     this.pendingSpecIds.clear();
     if (options.saveView === false) return true;
     await this.saveView(document);
     return true;
+  }
+
+  private rememberFrameSlots(document: CanvasDocument) {
+    const projectId = this.client.snapshot.project.id;
+    const stored = readRememberedFrameSlots(projectId);
+    let changed = false;
+    for (const node of [...document.nodes, ...(document.hiddenNodes ?? [])]) {
+      const settings = node.data.settings;
+      if (node.type !== "video" || !settings) continue;
+      const slots = extractFrameSlots(settings);
+      const hasAny = Object.keys(slots).length > 0;
+      if (settings.videoMode === "first-last") {
+        if (hasAny) {
+          if (!same(stored[node.id], slots)) {
+            stored[node.id] = slots;
+            changed = true;
+          }
+        } else if (node.id in stored) {
+          delete stored[node.id];
+          changed = true;
+        }
+      } else if (hasAny && !same(stored[node.id], slots)) {
+        stored[node.id] = slots;
+        changed = true;
+      }
+    }
+    if (changed) writeRememberedFrameSlots(projectId, stored);
   }
 
   /** View state is independent of the business commit; panning only needs this. */

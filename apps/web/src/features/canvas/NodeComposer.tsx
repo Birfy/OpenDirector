@@ -705,6 +705,7 @@ export function NodeComposer({
   ) === "480P";
   const frameRatio = supportsDraft && firstLast && Boolean(
     settings.firstFrameNodeId || settings.lastFrameNodeId ||
+    settings.firstFrameReferenceId || settings.lastFrameReferenceId ||
     pinnedPrecheck?.some((node) => node.data.kind === "image"),
   );
   const displayedRatio = frameRatio ? "auto" : settings.aspectRatio;
@@ -1106,7 +1107,7 @@ export function NodeComposer({
                       const option = projectFrames.find((item) => item.id === event.target.value);
                       if (option) return mentions.current?.addFrame(option, field);
                       if (event.target.value === "__add_reference__") return onPickReference(field);
-                      updateSettings(frameSlotPatch(slot, event.target.value));
+                      updateSettings(frameSlotPatch(slot, event.target.value, settings, config?.protocol));
                     }}
                   >
                     <option value="">{t("generation.frame.noUse", { label })}</option>
