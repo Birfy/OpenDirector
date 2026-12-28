@@ -561,7 +561,7 @@ export class CreationClient {
       if (this.pendingRefresh.get(deferReferenceChecks) === pending) this.pendingRefresh.delete(deferReferenceChecks);
     }
   }
-  private async readSnapshotForVersion() {
+  async readSnapshotForVersion() {
     const snapshot = await storageRequest<ProjectSnapshot>(creationPath(this.id));
     if (!this.snapshot || snapshot.eventCursor > this.snapshot.eventCursor) {
       const previous = this.snapshot && referenceKeys(this.snapshot);
@@ -1454,16 +1454,19 @@ export class CreationClient {
     this.historyRead = { cursor, promise };
     return promise;
   }
-  undo(redo = false) {
+  undo(redo = false, expectedCursor?: number) {
     // Resolve the target and versions inside the same queue as writes. Two
     // rapid undo gestures must not both choose the same pre-write history.
     return this.enqueue(async () => {
       // Replay only needs object versions and the cursor. The full canvas
       // projection also checks media and model readiness for every node.
+      const requested = expectedCursor === undefined ? undefined : await this.history();
       const latest = await storageRequest<ProjectSnapshot>(creationPath(this.id));
       if (!this.snapshot || latest.eventCursor > this.snapshot.eventCursor)
         this.install(latest);
-      const entries = await this.history();
+      if (expectedCursor !== undefined && this.snapshot.eventCursor !== expectedCursor)
+        throw new Error(tNow("canvas.workspace.handoff.changed"));
+      const entries = requested ?? await this.history();
       const entry = entries.find(
         (item) => item.state === (redo ? "undone" : "applied"),
       );
