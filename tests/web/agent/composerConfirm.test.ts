@@ -43,7 +43,6 @@ const asset: ReferenceAsset = {
   size: 12,
 };
 
-/** Reproduce concurrent typing during async reference prepare, then insert. */
 function insertWithConcurrentTyping(
   before: ReferenceContent,
   clickEnd: number,
@@ -73,11 +72,6 @@ function insertWithConcurrentTyping(
   return { ...inserted, restore, draft };
 }
 
-/**
- * Minimal real DOM + Range + Selection + RAF harness that exercises
- * chatReferenceDOM's select()/selection()/readDOM() and the pending-confirm
- * RAF focus-restore guard without mocking away DOM selection behavior.
- */
 function withEditorDOM<T>(run: (env: {
   rootEl: HTMLElement;
   bodyEl: HTMLElement;
@@ -206,7 +200,6 @@ function withEditorDOM<T>(run: (env: {
     }
     cloneContents(): FakeFragment {
       const fragment = new FakeFragment(this.doc);
-      // Clone all nodes from startContainer up to (endContainer, endOffset).
       const rootNode = this.startContainer;
       let stopped = false;
       const clonePrefix = (node: FakeNode): FakeNode | null => {
@@ -558,7 +551,7 @@ test("regular insert over a selection replaces the selected text", () => {
 test("Enter and form submit do not cancel a pending canvas confirmation", () => {
   assert.match(
     panelSource,
-    /const submitComposer = \(\) => \{\s*if \(confirming\.current \|\| checkingReferences \|\| chat\.adding\) return;/,
+    /const submitComposer = \(\) => \{\s*if \(confirming\.current \|\| locked\) return;/,
     "submitComposer must ignore sends while confirmation is in flight",
   );
   assert.match(
@@ -589,8 +582,6 @@ test("DOM regression #949 — typing between publish() and RAF keeps the live ca
     const inserted = insertWithConcurrentTyping([], 0, "hello");
     let currentContent = inserted.content;
     let savedCaret = inserted.restore;
-
-    // Editor stays focused while publish() synchronously repaints and selects next.caret.
     env.setActive(env.rootEl);
     env.paintContent(currentContent, savedCaret);
     assert.deepEqual(selection(env.rootEl), { start: 6, end: 6 });
@@ -601,19 +592,13 @@ test("DOM regression #949 — typing between publish() and RAF keeps the live ca
       () => currentContent,
       () => savedCaret,
     );
-
-    // User types "!" before RAF flushes.
     const afterFirstKey = env.typeTextAtSelection("!");
     currentContent = afterFirstKey.content;
     savedCaret = afterFirstKey.caret;
     assert.deepEqual(selection(env.rootEl), { start: 7, end: 7 });
-
-    // RAF flushes: must NOT snap the caret back to the stale { start: 6, end: 6 }.
     env.flushRaf();
     assert.equal(env.focusCalls.length, 0);
     assert.deepEqual(selection(env.rootEl), { start: 7, end: 7 });
-
-    // Following keystroke lands after "!", not before it.
     const afterSecondKey = env.typeTextAtSelection("?");
     assert.equal(editingText(afterSecondKey.content), "\ufffchello!?");
     assert.deepEqual(selection(env.rootEl), { start: 8, end: 8 });
@@ -634,8 +619,6 @@ test("DOM regression #949 — moving the caret between publish() and RAF is not 
       () => currentContent,
       () => savedCaret,
     );
-
-    // User moves caret earlier in the draft before RAF flushes.
     savedCaret = env.moveCaret({ start: 2, end: 2 });
     assert.deepEqual(selection(env.rootEl), { start: 2, end: 2 });
 
@@ -650,8 +633,6 @@ test("DOM regression #949 — blurred editor restores focus on RAF only when dra
     const inserted = insertWithConcurrentTyping([], 0, "hello");
     const currentContent = inserted.content;
     const savedCaret = inserted.restore;
-
-    // Editor blurred to document.body (e.g. after clicking the confirm button) and untouched.
     env.setActive(env.bodyEl);
     env.paintContent(currentContent, savedCaret);
     env.schedulePendingConfirmRaf(
@@ -680,8 +661,6 @@ test("DOM regression #949 — blurred editor restores focus on RAF only when dra
       () => currentContent,
       () => savedCaret,
     );
-
-    // User types and then blurs to document.body before RAF flushes: must not replay stale snapshot.
     const edited = env.typeTextAtSelection("!");
     currentContent = edited.content;
     savedCaret = edited.caret;
@@ -738,7 +717,7 @@ test("AssistantPanel wires composerEditorLocked and allows draft edits during co
   );
   assert.match(
     panelSource,
-    /disabled=\{editorLocked\}/,
+    /disabled=\{\(editorLocked \|\| !!chat\.draftConflict\) && !canStage\}/,
     "ChatReferenceEditor disabled prop must use editorLocked, not the full locked flag",
   );
   assert.match(

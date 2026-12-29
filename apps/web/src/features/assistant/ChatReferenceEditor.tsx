@@ -112,7 +112,6 @@ export interface ChatReferenceEditorHandle {
     instruction?: DraftInstruction,
     pendingConfirm?: boolean,
   ) => boolean;
-  /** Resolve after the current IME composition ends (or immediately). */
   whenNotComposing: (signal?: AbortSignal) => Promise<void>;
 }
 interface Props {
