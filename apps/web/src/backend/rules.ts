@@ -643,15 +643,17 @@ export function serviceGenerationSettings(
   config: ModelConfig,
   incoming: readonly CanvasNode[] = [],
   modelChanged = false,
+  pinned: readonly CanvasNode[] = [],
 ): GenerationSettings {
+  const allIncoming = pinned.length ? [...incoming, ...pinned] : incoming;
   let next =
     settings.mode === "video"
-      ? serviceVideoSettings(settings, config, incoming, modelChanged)
+      ? serviceVideoSettings(settings, config, allIncoming, modelChanged)
       : { ...settings };
   if (next.mode !== "audio") {
     const ratios = backendAspectRatios(next, config);
     if (!ratios.includes(next.aspectRatio)) next.aspectRatio = "auto";
-    const resolutions = backendResolutions(next, config, incoming);
+    const resolutions = backendResolutions(next, config, allIncoming);
     if (
       (modelChanged && next.mode === "image") ||
       !resolutions.includes(next.resolution)
@@ -714,7 +716,9 @@ export function serviceVideoSettings(
   config: ModelConfig,
   incoming: readonly CanvasNode[] = [],
   modelChanged = false,
+  pinned: readonly CanvasNode[] = [],
 ): GenerationSettings {
+  const allIncoming = pinned.length ? [...incoming, ...pinned] : incoming;
   let next = normalizeVideoFrameMode({ ...settings }, config.inputRules);
   if (config.protocol === "opendev_magi") next.videoMode = "reference";
   else if (modelChanged && config.protocol !== "sandai_magi") next.referenceMediaUrls = undefined;
@@ -746,7 +750,7 @@ export function serviceVideoSettings(
     next.aspectRatio = "auto";
     if (next.videoMode === "edit") next.videoAutoDuration = true;
   }
-  const resolutions = backendResolutions(next, config, incoming);
+  const resolutions = backendResolutions(next, config, allIncoming);
   if (modelChanged || !resolutions.includes(next.resolution)) {
     const preferred =
       caps?.defaultResolution === "auto" ? "auto" : caps?.defaultResolution;
@@ -760,7 +764,7 @@ export function serviceVideoSettings(
   const fourK = happywan4K(next, config);
   if (!fourK) next.dynamicRange = undefined;
   if (fourK) next.videoOutputFormat = undefined;
-  return normalizeFrameRatio(next, config.inputRules, incoming.some((node) => node.data.kind === "image"));
+  return normalizeFrameRatio(next, config.inputRules, allIncoming.some((node) => node.data.kind === "image"));
 }
 
 /**
