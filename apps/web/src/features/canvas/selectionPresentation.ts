@@ -133,8 +133,6 @@ export function selectionViewport(
     toolbar.width,
     composer.width * composerScale,
   );
-  // Zoom around the selected content, not the world origin, so a distant node
-  // does not slide sideways simply because its controls need more vertical space.
   const projected = projectSelectionRect(node, viewport, chrome.canvasOrigin);
   const screenCenter = projected.x + projected.width / 2;
   const center = clamp(
@@ -149,7 +147,6 @@ export function selectionViewport(
   );
   return {
     zoom,
-    // React Flow expects its translation relative to its own container.
     x: center - (node.x + node.width / 2) * zoom - (chrome.canvasOrigin?.x ?? 0),
     y: top - node.y * zoom - (chrome.canvasOrigin?.y ?? 0),
   };
@@ -252,8 +249,6 @@ export type SelectionPresentationInput = {
   panel: string | null;
   focusRequest: number;
   blocked: boolean;
-  /** Completed drag or cancelled pointer gesture: retire the skipped layout
-   *  instead of deferring it to the next unrelated click. */
   suppressed?: boolean;
   controlsKey: string;
   previewSize?: string;
@@ -321,7 +316,6 @@ export function planSelectionPresentation(
   }
   if (!suppressed) state.suppressedIntent = null;
   const shouldStop = !bounds || blocked || suppressed || obscured;
-  // A new node must not be fitted using the previous node's generator height.
   if (!measurementReady) return shouldStop ? { type: "stop" } : { type: "noop" };
   if (
     suppressed &&
@@ -376,8 +370,6 @@ export function planSelectionPresentation(
         : currentViewport,
     };
   }
-  // Measurement may settle over several frames (wrapping and max-height). Fit
-  // from the same user viewport, otherwise each intermediate size only shrinks.
   const next = selectionViewport(bounds, state.origin.viewport, chrome);
   if (
     Math.abs(next.x - currentViewport.x) > 0.5 ||
