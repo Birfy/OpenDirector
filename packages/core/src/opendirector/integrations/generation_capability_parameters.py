@@ -6,13 +6,20 @@ may be checked against a service's request contract.
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import MUSIC_SECONDS_INITIAL
 from opendirector.domain.voices import effective_speech_voice
+from opendirector.integrations.ark_parameters import normalize_ark_parameters
 
 
 def generation_capability_parameters(config, kind, parameters, *, has_images=False,
-                                     video_mode='first_frame', has_audio=False, continue_size=None, frame_indices=None):
+                                     video_mode='first_frame', has_audio=False, continue_size=None, frame_indices=None,
+                                     guide_frames=(), text_only=False, has_videos=False):
     profile = input_rules(config)['profile']
     if kind == 'image':
         size = parameters.get('size', '')
+        if profile == 'bailian-qwen35':
+            from opendirector.domain.providers import bailian
+            width, height = map(int, size.split('x'))
+            return bailian.image_parameters(width, height, parameters.get('qwenImage') or {},
+                                            watermark=parameters.get('watermark', False))
         if profile == 'minimax-h3-image':
             from opendirector.integrations.model_adapters import MinimaxH3Images
             result = MinimaxH3Images.generation_parameters(size)
@@ -25,6 +32,14 @@ def generation_capability_parameters(config, kind, parameters, *, has_images=Fal
             if profile == 'vllm-omni-image':
                 from opendirector.integrations.vllm_omni_image import SAMPLING_FIELDS
                 result.update({key: parameters[key] for key in SAMPLING_FIELDS if key in parameters})
+        elif profile == 'openrouter-image':
+            result = dict(
+                n=1,
+                output_format=parameters.get('output_format', 'png'),
+                response_format=parameters.get('response_format', 'url'),
+            )
+            if parameters.get('aspect_ratio'):
+                result['aspect_ratio'] = parameters['aspect_ratio']
         else:
             # The generic OpenAI generation provider does not transmit its
             # internal response_format/output_format preparation defaults.
@@ -33,7 +48,7 @@ def generation_capability_parameters(config, kind, parameters, *, has_images=Fal
                 result['quality'] = parameters['quality']
             if profile == 'moss-image':
                 result.update(response_format='url', prompt_enhance=False)
-        if not has_images:
+        if not has_images and profile != 'openrouter-image':
             result['n'] = 1
     elif kind == 'audio':
         result = dict(response_format='mp3')
@@ -47,14 +62,22 @@ def generation_capability_parameters(config, kind, parameters, *, has_images=Fal
         else:
             result['voice'] = effective_speech_voice(config, parameters.get('voice'))
     elif kind == 'video':
-        if profile == 'vllm-omni-h3':
-            from opendirector.integrations.vllm_omni import capability_parameters, generation_fields
+        if config.get('protocol') == 'volcengine':
+            result = normalize_ark_parameters(parameters)
+        elif profile == 'vllm-omni-h3':
+            from opendirector.integrations.vllm_omni import capability_parameters, generation_fields, timeline_guide_fields
             result = capability_parameters(*generation_fields(parameters, video_mode, has_images=has_images,
-                has_audio=has_audio, continue_size=continue_size))
+                has_audio=has_audio, has_videos=has_videos, has_guides=bool(guide_frames), continue_size=continue_size))
+            result.update(timeline_guide_fields(guide_frames))
         elif profile == 'fasth3-omni':
             from opendirector.integrations.fasth3 import generation_fields
-            fields, extra = generation_fields(parameters, frame_indices=frame_indices)
-            result = {**fields, **extra}
+            from opendirector.integrations.vllm_omni import timeline_guide_fields
+            unified = config.get('videoAdapter') == 'h3'
+            first_frame = unified and video_mode == 'first_frame' and has_images and tuple(frame_indices or ()) in {(), (0,)}
+            fields, extra = generation_fields(parameters, frame_indices=frame_indices, continue_size=continue_size,
+                unified=unified, first_frame=first_frame,
+                plan=config.get('videoInputs'), text_only=text_only)
+            result = {**fields, **extra, **timeline_guide_fields(guide_frames)}
         else:
             result = {key: parameters[key] for key in ('size',) if key in parameters}
             if 'duration' in parameters:

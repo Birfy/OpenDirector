@@ -16,18 +16,33 @@ Apply one `type:` label and at least one `area:` label. The taxonomy is in [CONT
 
 - [ ] Labels applied
 
+## CI workflow
+
+For new feature or bug-fix PRs targeting main that need heavy Release checks, prefer `ci-review-first/<description>` as the head branch. Existing PRs can retain their branches; the heavy-check exemption applies only to diffs entirely within the existing CI documentation allowlist (not `AGENTS.md`, skills, or `.github/` files). See [review-first CI guidance](../CONTRIBUTING.md#review-first-ci-pilot).
+
+- CI mode (review-first pilot / standard):
+- Reviewer: on eligible pilot PRs, after the current merge candidate passes static checks and no actionable findings remain, an independent reviewer with repository write access submits a GitHub Review (not a conversation comment) whose exact first line is `PRECHECK PASS <full current head SHA>`. Put any explanation on subsequent lines. Heavy checks then start automatically. Final PASS is separate; do not claim full CI success while awaiting pre-review.
+
 ## Test plan
 
 Say what you ran locally and what you left to Release checks. Name checks you could not run. Do not list a check you did not run. Commands are in [docs/development/validation.md](../docs/development/validation.md).
 
 - Local:
 - Left to CI:
+- For AI-authored PRs, include the independent pre-review score, reviewed base and head, and any material validation gaps.
 
 ## Evidence that it works
 
-Reviewers use this to see that the change works, not only that CI is green. When the change is user-visible (UI, canvas, provider settings, generation flows, and similar), attach screenshots, a short screen recording, or a demo GIF. Otherwise mark N/A and give the reason (docs-only, pure refactor with no UI, CI-only, and similar).
+Embed every input image and screenshot with `![description](image-url)`. Upload each recording and result video through the GitHub editor. Put each video attachment URL on its own line outside tables and code blocks. Pair previews with their run inputs and retain the original artifacts from the tested revision.
 
-- [ ] Media attached, or N/A because:
+- User-visible bug fix. Attach a screenshot of the corrected result from the actual reproduction path, with steps and the previous failure for comparison. Add a short recording if the fix depends on a transition the screenshot cannot show.
+- User-visible feature. Attach a playable video showing the workflow and its result in OpenDirector.
+- For media or generation claims, include the actual affected outputs and identify the run inputs. For a nonvisual runtime claim, include a matching run or receipt. For a performance claim, include comparable before-and-after measurements and the workload.
+- If there is no user-visible change, give a concrete N/A reason for visual evidence.
+
+Include the tested SHA and describe what each artifact shows. See the [review evidence rules](../.agents/skills/opendirector-review/SKILL.md#required-evidence).
+
+- [ ] Reloaded the published PR and verified every image loads and each video plays in the description. Download links are supplementary. Explained any visual N/A.
 
 ## Provider verification
 
