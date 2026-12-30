@@ -1,28 +1,32 @@
-# 视频模型能力配置
+# Video model capability configuration
 
-模型接入信息与输出能力分别保存于本机后端。能力是声明数据，不包含脚本，也不会修改模型权重、推理步数或服务器显存。当前实现独立于其他产品的代码。
+Model connection details and output capabilities are stored separately in the local backend. Capabilities are declarative data: they contain no scripts and do not modify model weights, sampling steps or server memory. This implementation is independent of other products' code.
 
-## 界面操作
+Generation history shows the requested video duration and the measured result duration separately. A 4-second FastH3 request that preserves the last anchor may produce 107 frames at 24 fps, displayed as a 4.458-second result.
 
-1. 打开“模型接入”，添加或编辑视频模型，填写地址、Model ID 和鉴权信息。
-2. 点击默认折叠的“视频适配方式”展开高级配置。对 `/videos` 接口选择适配方式。FastH3 使用八步和多素材参考，每次生成使用新的随机种子并随任务保存，恢复任务时沿用；原生 H3 支持首帧、素材参考及接续；通用适配仅发送文本和单张首帧，不携带 H3 专属的采样参数。模型使用自定义名称时，应明确选择适配方式。
-3. 已知模型可点击“载入适配预设”。未声明能力的模型只显示“自动”和“服务默认时长”。
-4. 开启“自定义输出规格”，每档填写分辨率、支持时长和可选横屏像素宽高。时长支持 `4-10,15`，即 4 至 10 秒以及 15 秒。不同档位可填写不同的时长集合。
-5. 设置默认分辨率、默认时长和像素对齐步长，保存。是否需要填写像素尺寸取决于提交参数：发送明确宽高的适配需要配置尺寸；发送分辨率档位、由服务端确定宽高的适配可以留空。已知 H3 档位也可使用适配器内置的尺寸。H3 使用 32 像素对齐，现有适配仍限定 4–15 秒。
+## Interface
 
-切换模型后使用新模型的默认分辨率；兼容的已选时长保留，否则采用新模型的默认时长。改变时长后，界面仅显示该时长支持的分辨率；不适用的原选项回到默认值或自动。后端在接受任务前再次校验，不会将不支持的组合悄悄改成其他时长。
+1. Open "Model connections", add or edit a video model, and fill in the base URL, Model ID and authentication.
+2. Expand the collapsed "Video adapter" section for advanced settings. Choose the adapter for the `/videos` API. FastH3 uses eight steps and multi-asset references; each generation draws a new seed, keeps it with the job and reuses it when the job is recovered. It also continues a clip the same configuration generated, pins up to eight images at chosen times of the output as keyframes in reference mode, and provides the video-edit tools (Partial reshoot, Video edit, Subtitle erasure). FastH3 first/last frames (`fasth3_dual`) offers two generation modes on one model: its reference mode matches FastH3, while first/last-frame mode takes at most one first-frame and one last-frame anchor image, submits `fl2va` with `res_multistep` at 20 steps, and lands on the native 17n+5 frame grid, keeping the tail anchor at the grid's last frame instead of trimming to the requested duration. First/last-frame mode requires both anchors, rejects video and audio references, and is not combined with multi-asset references. Native H3 supports a first frame, asset references with keyframes, and continuation. The generic adapter sends only text and a single first frame, without H3 sampling parameters. When a model uses a custom name, choose the adapter explicitly.
+3. Known models offer "Load adapter preset". Models without a declared capability show only "Auto" and "Service default duration".
+4. Enable "Custom output specs" and fill in the resolution, supported durations and optional landscape pixel width and height for each tier. Durations accept `4-10,15`, meaning 4 to 10 seconds plus 15 seconds; tiers may declare different duration sets.
+5. Set the default resolution, default duration and pixel alignment step, then save. Adapters that send explicit dimensions require sizes. For adapters that send a resolution tier and let the service choose the size, those fields can be left blank. Known H3 tiers can use the adapter's built-in dimensions with 32-pixel alignment.
 
-参考素材决定画幅，显式分辨率决定输出尺寸；接续保留上一段的尺寸，仅使用自动。已有供应商的模式限制继续生效，例如 Seedance 图片参考模式的分辨率限制。自定义能力不能改变上传协议、开放未实现的参考模式，或突破原生适配的限制。
+H3 presets offer 4–15 seconds. For a service that supports long video continuation, declare up to 30 seconds in the custom output specs for the FastH3 reference adapter (`fasth3`). OpenDirector requests continuation automatically for selections above 15 seconds, and the service returns one video. Requests of 15 seconds or less use standard generation.
 
-关闭“自定义输出规格”并保存可恢复适配预设。编辑时密钥留空会保留已保存的密钥，能力信息中不包含密钥。已有配置读取时保留此前适配方式，不会因为模型别名而自动切换请求格式；新增未知模型则采用通用方式。
+Switching models applies the new model's default resolution; a compatible selected duration is kept, otherwise the new default applies. After a duration change, the interface lists only resolutions that support it and resets inapplicable choices to default or auto. The backend validates again before accepting a job and never silently changes an unsupported combination into another duration.
 
-## 读取服务声明
+Reference material decides the frame; an explicit resolution decides the output size; continuation keeps the previous clip's size and uses only auto. Existing provider mode restrictions still apply, such as the resolution limits of Seedance image-reference mode. Custom capabilities cannot change the upload protocol, enable unimplemented reference modes, or exceed a native adapter's limits.
 
-“读取服务声明”只请求配置服务的 `GET /models`（基础地址通常已含 `/v1`），不创建生成任务，不保存配置。用户确认并保存后才应用。它要求模型列表中对应 **精确 Model ID** 的条目包含 `videoCapabilities`。
+Disabling "Custom output specs" and saving restores the adapter presets. Leaving the key empty while editing keeps the saved key; capability information never contains keys. Existing configurations keep their previous adapter and do not switch request formats because of a model alias; a new unknown model uses the generic adapter.
 
-这是 OpenDirector 的可选扩展约定，并非 OpenAI 或 vLLM 标准保证的字段。普通 `/models` 列表只有模型名称时，不会据此推断分辨率或时长，仍需手动填写。无需为了使用本功能修改推理服务器；也可完全使用本机配置。
+## Reading a service declaration
 
-声明示例（仅演示格式，需替换成服务真实支持的参数）：
+"Read service declaration" only requests `GET /models` from the configured service (the base URL usually already ends with `/v1`); it creates no generation job and saves nothing. It applies only after the user confirms and saves. It requires the entry with the exact Model ID to include `videoCapabilities`.
+
+This is an optional OpenDirector extension, not a field guaranteed by OpenAI or vLLM. When the `/models` list only has model names, no resolution or duration is inferred and manual entry is still required. No inference server change is needed to use this feature, and local configuration alone is also fine.
+
+Declaration example (format only; replace it with the parameters the service really supports):
 
 ```json
 {
@@ -43,38 +47,90 @@
 }
 ```
 
-每份声明最多 20 档；时长为 1–60 秒内的整数，具体可用范围取决于适配和服务。宽高须同时填写或留空；横屏宽不小于高，边长 64–8192，且满足对齐步长。默认分辨率和时长必须构成有效组合，分辨率名称不能重复。
+Each declaration allows at most 20 tiers; durations are integers from 1 to 60, and the usable range depends on the adapter and the service. Width and height are filled together or left empty; landscape width is not smaller than height, edges are 64–8192, and the values match the alignment step. The default resolution and duration must form a valid combination, and resolution names must not repeat.
 
-读取失败、字段无效或服务未提供声明时保留原配置。已保存的密钥只会在基础地址完全一致时复用；读取新地址需要重新输入密钥。
+A failed read, invalid fields or a missing declaration keeps the current configuration. A saved key is reused only when the base URL is identical; reading a new address requires the key again.
 
-## 扩展边界
+## Extension boundary
 
-已有适配协议下接入新模型、修改输出档位，只需配置。全新服务若使用不同的上传、提交、轮询或结果下载协议，仍需开发独立适配器。界面声明不会保证远端模型、账户权限或硬件能完成所配置的请求。
+Adding a model under an existing adapter protocol, or changing output tiers, only needs configuration. A brand-new service that uses different upload, submit, poll or result-download protocols still needs its own adapter. Interface declarations do not guarantee that the remote model, account permissions or hardware can complete the configured request.
 
-## MiniMax 官方视频 V2
+## MiniMax official video V2
 
-添加视频服务时选择“MiniMax 官方视频 V2”，基础地址填写 `https://api.minimax.cn/v2`，使用 Bearer API Key。模型列表来自内置声明，载入列表不验证密钥或账户权限。连接继续由 `providerId` 管理，工程引用模型配置自身的 `id`；同名自部署模型使用独立连接与 `vllm_omni` 协议。
+When adding a video service, choose "MiniMax official video V2", enter `https://api.minimax.cn/v2` as the base URL and use a Bearer API key. The model list comes from built-in declarations; loading the list does not verify the key or account permissions. The connection is still managed by `providerId`, while the project references the model configuration's own `id`; a self-hosted model with the same name uses a separate connection and the `vllm_omni` protocol.
 
-该适配接入 `MiniMax-H3`、`MiniMax-H3-Highspeed`、`MiniMax-H3-Lite` 和 `MiniMax-H3-Max`，按各型号限制输出档位与整数时长。首尾帧模式支持明确选择首帧、尾帧或两者；不选择帧时按文本生成。参考模式支持图片、视频和音频，包括单独音频参考。首尾帧不能与多模态参考混用。首尾帧输出比例由服务按输入决定；文本生成的自动比例解析为 `16:9`。不接受自定义像素尺寸或缓存续接。
+This adapter serves `MiniMax-H3`, `MiniMax-H3-Highspeed`, `MiniMax-H3-Lite` and `MiniMax-H3-Max`, limiting output tiers and integer durations per model. First/last-frame mode lets you choose a first frame, a last frame or both; with no frame selected it generates from text. Reference mode supports images, video and audio, including a standalone audio reference. First/last frames cannot be mixed with multimodal references. The first/last-frame output ratio is decided by the service from the inputs; text-generation auto resolves to `16:9`. Custom pixel sizes and cached continuation are not accepted.
 
-本地素材按实际字节编码为 Base64，不上传到额外托管服务，也不自动压缩。支持 PNG、JPEG、WEBP 图片，MP4、MOV 视频和 WAV、MP3 音频；尺寸、数量、单文件大小、时长、视频帧率与编码在提交前检查。编码后的请求不得超过官方请求预算，超限明确拒绝。URL 与 `mm_file://` 输入、HEIC/HEIF 和回调通知不属于此适配范围。
+Local assets are encoded as Base64 from their actual bytes, are not uploaded to any extra hosting service, and are not compressed automatically. PNG, JPEG and WEBP images, MP4 and MOV video, and WAV and MP3 audio are supported; dimensions, counts, per-file size, duration, frame rate and codec are checked before submission. The encoded request must stay within the official request budget, and an over-budget request is rejected explicitly. URL and `mm_file://` inputs, HEIC/HEIF and callback notifications are outside this adapter's scope.
 
-任务接受后固定模型、参数、素材和参考用途。已知远端任务恢复时继续查询原任务；提交结果未知时不自动重发。结果下载为本地素材并进入既有候选与采用流程，CDN 下载不携带 API Key。停止本地执行不代表远端取消成功；本适配未接入远端取消，任务可能继续执行并计费。
+An accepted job freezes its model, parameters, media and reference purposes. For a known remote task, recovery keeps querying the original task; an unknown submission is not resent automatically. Results download as local assets and enter the existing candidate and adoption flow; CDN downloads do not carry the API key. Stopping local execution does not mean the remote task was cancelled — this adapter does not implement remote cancellation, so the task may keep running and billing.
 
-协议依据：[创建任务](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create)、[查询任务](https://platform.minimax.cn/docs/api-reference/video-generation-v2-query)。真实服务调用和生成质量需要使用已配置账户单独验证。
+Protocol references: [create task](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create), [query task](https://platform.minimax.cn/docs/api-reference/video-generation-v2-query). Real service calls and generation quality need to be verified separately with a configured account.
 
-## 提供商与逐模型设置
+## Providers and per-model settings
 
-可灵 4.0 使用独立的 `kling_video` 协议，按文生、首尾帧和图片参考选择对应官方提交路径，共用现有任务查询、恢复和结果采用流程。固定能力由后端发布。`kling-4.0` 支持 720P / 1080P、3–30 秒及首尾帧；`kling-4.0-flash` 支持 720P、3–20 秒和首帧，不支持尾帧。两个型号均支持图片参考与原生音频，不填写自定义像素尺寸。接入与输入限制见[中文指南](kling-video.zh-CN.md)和[English guide](kling-video.md)。
+### Muse Video 2.0 on Higgsfield Open
 
-MiniMax 官方视频提供四个型号，新增服务时默认全部勾选，保存后才启用；编辑已有服务时保留原有勾选。标准 H3 支持 768P / 2K、4—15 秒；Highspeed 和 Lite 支持 480P / 768P、4—15 秒；Max 支持 480P / 768P、5—15 秒。各型号的输出档位与时长由后端分别校验。
+In **Settings → Model connections → Video**, select Higgsfield Open, enter `KEY_ID:KEY_SECRET` and enable `meta/muse-video-2.0`. The canvas and Agent share these inputs.
 
-添加服务时先选择提供商。提供商列表分为“自定义 API”和“vLLM-Omni 兼容”两组，各组只列出自身支持的接入类型。视频页列出 MiniMax 官方视频、可灵官方视频、火山方舟 / Agent Plan，以及 “vLLM-Omni 兼容”分组；“vLLM-Omni 兼容”分组内细分视频接口、分割接口和深度接口。选中后确定协议与接入方式，表单不再提供全局协议列表进行二次分类。高级连接设置用于填写地址等连接参数；自部署地址由用户填写。MiniMax 对话预设使用 [官方 OpenAI 兼容地址](https://platform.minimax.cn/docs/api-reference/text-openai-api)，视频预设使用视频 V2 协议。
+| Operation | Inputs |
+| --- | --- |
+| [Text to video](https://open.higgsfield.ai/models/meta/muse-video-2.0/text-to-video/playground) | Enter a prompt without media. |
+| [Reference to video](https://open.higgsfield.ai/models/meta/muse-video-2.0/reference-to-video/playground) | Connect at least one file. Mix up to 20 images, 5 videos and 5 audio clips. Use `@Image1`, `@Video1` and `@Audio1` for the first file of each type. |
+| [Edit](https://open.higgsfield.ai/models/meta/muse-video-2.0/edit/playground) | Connect one source video and up to 20 images. Describe what to change and what to keep. |
+| [Extend](https://open.higgsfield.ai/models/meta/muse-video-2.0/extend/playground) | The first video in reference order is the source. Add up to 20 images, 5 more videos and 5 audio clips. Describe what happens next. The result contains only the new footage and follows the source aspect ratio. |
 
-同类别、同地址与协议下存在已保存连接时，可以明确选择复用，以保留密钥和模型身份；不复用则新建独立连接。手动添加和获取列表可以交替使用，获取结果仍需勾选，已有选择不会因列表刷新消失。
+Each request needs a prompt of up to 32,000 characters. Output is 720p and lasts 4 to 30 whole seconds, with a default of 10 seconds. Except for extensions, choose 16:9 (default), 9:16, 4:3, 3:4, 1:1 or 21:9. There is no audio switch.
 
-图片页的 “vLLM-Omni 兼容”分组包含图片接口和分割接口；音频页包含语音合成、音乐生成和扒谱接口。各项直接确定对应协议，不再显示全局协议选择。对话、图片、音频页的“OpenAI 兼容”统一位于“自定义 API”分组首项，合并官方 OpenAI 与兼容服务接入；默认填写官方地址，地址与鉴权可编辑。
+Use MP4 video and WAV audio. Each clip must last at least 4 seconds. OpenDirector limits all input videos together, including the source, to 30 seconds. It also limits the total audio to 30 seconds. Arrange the source and the extension on the timeline to play them in sequence.
 
-已选模型各自显示能力卡片。对话模型独立声明图片理解；视频模型独立配置适配方式和输出规格，官方 H3 与可灵展示后端发布的固定能力。编辑一个模型不会批量覆盖其他模型的能力。保存只保存配置，不执行推理测试，也不自动切换当前创作模型；对话模型可单独执行连通性测试。
+### Sand AI MAGI-2
 
-首尾帧引用使用图片素材与 `role=first_frame` / `last_frame`，不填写 `subjectRole`。`subjectRole` 表示主体素材槽位，不表示视频首帧。明确指定的首尾帧若会被引用策略过滤，提交会返回 `reference_invalid`，不接受任务或退化为文生视频；未配置首尾帧的文生视频仍然允许。
+Open **Settings → Model connections → Video model → Add service**. Select **Sand AI**, enter your Sand AI API key, enable `magi-2` and save. The service URL is `https://api.sandai.cn`. All new jobs from the canvas and assistant use the [Sand AI Ark-compatible API](https://platform.sandai.cn/docs/ark-generations/). No Volcengine account is required. OpenDirector offers 1080p, whole seconds from 4 to 30 (default 5), and an option to turn off generated audio.
+
+Text-only generation requires a prompt of up to 15,000 characters. With an image, video or audio file or a public HTTPS media link, the prompt is optional. An audio clip alone is sufficient. In reference mode, a single image remains an ordinary reference. OpenDirector [uploads local references to Sand AI](https://platform.sandai.cn/docs/upload-asset/) in reference order, followed by links in the request. Only use media you can share with this service. Files and links together may include up to 10 images, 5 videos and 5 audio clips. Each video or audio clip must last 2–30 seconds, with separate 30-second totals for video and audio. Sand AI validates the contents of remote links.
+
+- Local images can be JPEG, PNG, WebP or GIF under 30 MB each. For JPEG, PNG and WebP above 16 million pixels or 10,000 pixels on either side, OpenDirector scales down a copy before upload and keeps the original intact.
+- Local videos can be MP4 or MOV (H.264 or H.265) up to 200 MB each. Audio can be WAV or MP3 up to 15 MB each.
+
+In **First and last frames** mode, select a first image and optionally a last image. The prompt is optional. Remove ordinary media references and links. Agents use `videoMode=first_frame` with the image roles `first_frame` and optionally `last_frame`.
+
+Prompt mentions follow the order of each media type in the submitted request. Frame mentions identify the first or last frame. Downloads use a checked public IP at each redirect. If a proxy cannot tunnel to the checked IP, resume the download on a compatible network without submitting a new job.
+
+Once a job ID is available, OpenDirector polls the original endpoint and downloads the result. If submission times out without an ID, check the platform before submitting again to avoid duplicate charges.
+
+### Other video connections
+
+Higgsfield Open supports `sand/magi-2` through one video connection: text, first/last frames and mixed image/video/audio references. Output is 1080p at 4–30 seconds with optional generated audio. See the [MAGI-2 guide](higgsfield-magi-2.md) for setup, input limits and recovery.
+
+In **Settings → Model connections → Video**, add or edit **Higgsfield Open**. Use `https://api.higgsfield.ai` and `KEY_ID:KEY_SECRET`, enable `kling-video/v4.5-preview` and save. The canvas and Agent can generate a 1080p video directly (3–45 whole seconds, default 10). For [text-to-video](https://open.higgsfield.ai/models/kling-video/v4.5-preview/text-to-video/api-reference), enter a prompt and choose an aspect ratio (default 16:9). For [image-to-video](https://open.higgsfield.ai/models/kling-video/v4.5-preview/image-to-video/api-reference), supply a first frame and optionally a last frame and prompt. The first frame sets the aspect ratio. The combined prompt limit is 52,000 characters. Mixed references and audio controls are unavailable.
+
+Choose **480p draft** to compare takes. Select a draft on the canvas or in **Generation history** and choose **Generate 1080p final**. [Higgsfield finalization](https://open.higgsfield.ai/models/kling-video/v4.5-preview/finalize-draft/api-reference) uses the original request ID, account and settings, even after edits. Keep the original connection and Key ID. Higgsfield determines expiration. Prices shown are estimates based on published USD rates. A draft and its final are billed separately. A direct 1080p generation avoids the draft charge.
+
+[RunningHub Kling 4.5 Preview](runninghub.md) supports the same workflow with its own connection, frame rules and 14-day window. [Kling Open Platform](kling-video.md) uses `kling-4.5-preview` and the output ID and deadline returned with the draft. Drafts cannot move between providers. On all three services, ask the Agent to finalize a specific draft or select it yourself. The 1080p candidate and the draft stay separate. Use **Use result** to switch. Existing timeline clips are unchanged. If a request is interrupted, recover the original task in history. Downloads are limited to 50 MiB per file.
+
+The OpenDev video presets offer MAGI-2 and Seedance through an OpenDev API key. MAGI-2 accepts a prompt and public HTTPS media links in the video composer. See the [OpenDev video guide](opendev-video.md) for connection settings and input limits.
+
+Kling 4.0 uses the separate `kling_video` protocol and picks the official submit path for text, first/last frames and image references, sharing the existing task query, recovery and result-adoption flow. Its fixed capabilities are published by the backend. `kling-4.0` supports 720P / 1080P, 3–30 seconds and first/last frames; `kling-4.0-flash` supports 720P, 3–20 seconds and a first frame, without a last frame. Both models support image references and native audio, and do not accept custom pixel sizes. Setup and input limits are in the [English guide](kling-video.md) and the [Chinese guide](kling-video.zh-CN.md).
+
+MiniMax official video offers four models; adding a service selects all of them by default, and they become active after saving. Editing an existing service keeps the previous selection. Standard H3 supports 768P / 2K and 4–15 seconds; Highspeed and Lite support 480P / 768P and 4–15 seconds; Max supports 480P / 768P and 5–15 seconds. Output tiers and durations are validated per model by the backend.
+
+When adding a service, choose a provider first. The provider list is split into "Custom API" and "vLLM-Omni compatible", and each group lists only the connection types it supports. The video page lists MiniMax official video, Kling official video, Volcengine Ark / Agent Plan, and the "vLLM-Omni compatible" group, which contains video, segmentation and depth APIs. Selecting an entry fixes the protocol and connection type, so the form no longer offers a global protocol list for a second classification. Advanced connection settings hold parameters such as the address; self-hosted addresses are entered by the user. The MiniMax chat preset uses the [official OpenAI-compatible endpoint](https://platform.minimax.cn/docs/api-reference/text-openai-api), and the video preset uses the video V2 protocol.
+
+When a saved connection already exists for the same category, address and protocol, you may explicitly reuse it to keep the key and model identity; otherwise a separate connection is created. Manual entries and fetched lists can be mixed, fetched results still need to be selected, and existing selections survive a list refresh.
+
+The image page's "vLLM-Omni compatible" group holds image and segmentation APIs; the audio page holds speech synthesis, music generation and transcription APIs. Each entry fixes its protocol, so no global protocol choice is shown. "OpenAI compatible" on the chat, image and audio pages sits first in the "Custom API" group and merges official OpenAI with compatible services; it defaults to the official address, and both address and authentication are editable.
+
+Each selected model shows its own capability card. Chat models declare image understanding independently; video models configure the adapter and output specs per model, while official H3 and Kling show fixed backend capabilities. Editing one model never overwrites the capabilities of another. Saving stores configuration only: it runs no inference test and does not switch the current creation model; chat models can run a connectivity test separately.
+
+First/last-frame references use image assets with `role=first_frame` / `last_frame` and do not fill `subjectRole`, which marks a subject-media slot rather than a video's first frame. If an explicitly assigned frame would be filtered by the reference policy, submission returns `reference_invalid` and neither accepts the task nor degrades it to text-to-video; text-to-video without frames is still allowed. `fasth3_dual`'s first/last-frame mode requires both anchors: a missing anchor, or an attached audio or video reference, is rejected without creating a job.
+
+## Seedance 2.6
+
+In **Model services**, add a video connection using **Volcano Ark / Seedance 2.6**, the standard Ark endpoint `https://ark.cn-beijing.volces.com/api/v3` and an API key authorized for `doubao-seedance-2-6-261215`. Keep the Agent Plan connection separate.
+
+- Enter a prompt, select a first frame and optional last frame, or use universal references. In reference mode choose automatic, reference generation, editing or extension. Describe which video to change and where to extend it. Editing follows source duration and aspect ratio. Extension follows source aspect ratio.
+- Combine up to 30 images, 10 videos and 10 audio clips. Audio alone is valid. Each clip must be 2–30 seconds, with at most 30 seconds per media type. An edit needs a video of at least 4 seconds. Project upload limits and the 64 MiB request budget also apply.
+- For local video, configure a private TOS bucket on the connection. The adapter signs a read URL for one hour and attempts to remove the temporary object on exit. Set a bucket lifecycle rule for `od/` to handle crashes or cleanup failures. For existing Ark assets, choose a role and add an authorized `asset://` ID. Ark checks these assets at submission.
+- Select 720p, 1080p or 4K, 4–30 seconds or automatic duration, sound, MP4 or MOV and an optional separate last frame. Allowing web search leaves the decision to Ark. Priority ranges from 0 to 9 and expiry from 3,600 to 259,200 seconds.
+- The agent uses the same video parameters. For an edit with a connected video, use `{"videoMode":"reference","seedance":{"taskType":"edit"},"outputFormat":"mov","returnLastFrame":true}`. Results use the roles `primary` and `last_frame`.

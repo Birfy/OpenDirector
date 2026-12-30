@@ -7,10 +7,10 @@ is not emptied, but they are marked so the user can confirm before saving.
 """
 from urllib.parse import urlsplit
 
-from opendirector.domain.kling_models import KLING_MODELS
-from opendirector.domain.minimax_models import MINIMAX_MODELS
-from opendirector.domain.moss_image import MOSS_IMAGE_MODELS
-from opendirector.domain.moss_speech import MOSS_SPEECH_MODELS
+from opendirector.domain.providers.kling_models import KLING_MODELS
+from opendirector.domain.providers.minimax_models import MINIMAX_MODELS
+from opendirector.domain.providers.moss_image import MOSS_IMAGE_MODELS
+from opendirector.domain.providers.moss_speech import MOSS_SPEECH_MODELS
 from opendirector.domain.projects import ProjectError
 
 SUPPORTED = 'supported'
@@ -42,7 +42,6 @@ _MODALITY_TO_KIND = {
 
 
 def classify_service_models(kind, models, config=None):
-    """Group /models records for a settings category, preserving catalog order."""
     visible, uncertain, unsupported = [], [], []
     seen = set()
     for item in models:
@@ -61,7 +60,6 @@ def classify_service_models(kind, models, config=None):
 
 
 def model_kind_support(kind, model_id, *, record=None, config=None):
-    """Return supported, unsupported, or unknown for one model in a category."""
     declared = _declared_kinds(record)
     if declared is not None:
         return SUPPORTED if kind in declared else UNSUPPORTED
@@ -71,10 +69,10 @@ def model_kind_support(kind, model_id, *, record=None, config=None):
     return UNKNOWN
 
 
-def reject_incompatible_models(kind, model_ids, config=None):
-    """Refuse to persist a model that is known not to serve this category."""
+def reject_incompatible_models(kind, model_ids, config=None, records=None):
+    records = records or {}
     bad = [model_id for model_id in model_ids
-           if model_kind_support(kind, model_id, config=config) == UNSUPPORTED]
+           if model_kind_support(kind, model_id, record=records.get(model_id), config=config) == UNSUPPORTED]
     if not bad:
         return
     names = '、'.join(f'「{item}」' for item in bad)

@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import httpx
 from pydantic import JsonValue
+from opendirector.ports.execution import report_generation_activity
 
 
 def trust_environment(url, *, config=None):
@@ -96,6 +97,8 @@ async def model_request(request: httpx.Request) -> None:
 
 async def model_response(response: httpx.Response) -> None:
     identity = response.request.extensions['model_call']
+    if response.status_code < 400:
+        report_generation_activity()
     request_id = response.headers.get('x-request-id')
     if request_id and (len(request_id) > 200 or any(secret and secret in request_id for secret in _request_secrets(response.request))):
         request_id = None
@@ -128,18 +131,20 @@ def _public_candidate(url, schemes):
     return target, host, port or (443 if target.scheme == 'https' else 80)
 
 
+def public_address(address):
+    checked = getattr(address, 'ipv4_mapped', None) or address
+    return checked.is_global and not checked.is_multicast and not checked.is_reserved
+
+
 def _public_pin(target, answers):
     """Check every answer; pin to the first. None when any answer is not public."""
     addresses = [ip_address(answer) for answer in answers]
-    if not addresses:
+    if not addresses or not all(map(public_address, addresses)):
         return None
-    for address in addresses:
-        checked = getattr(address, 'ipv4_mapped', None) or address
-        if not checked.is_global or checked.is_multicast or checked.is_reserved:
-            return None
+    chosen = next((address for address in addresses if address.version == 4), addresses[0])
     # A pooled connection to one IP must not reuse another hostname's TLS identity.
     headers = {'Host': target.netloc.decode('ascii'), 'Connection': 'close'}
-    return target.copy_with(host=str(addresses[0])), headers, {'sni_hostname': target.host}
+    return target.copy_with(host=str(chosen)), headers, {'sni_hostname': target.host}
 
 
 def _literal(host):

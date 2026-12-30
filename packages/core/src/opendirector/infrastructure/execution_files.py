@@ -5,27 +5,49 @@ from pathlib import Path
 import stat
 
 from opendirector.domain.projects import ProjectError
+from opendirector.workspace_directories import is_reparse_or_link
+
+
+class ExecutionFileInputError(ProjectError):
+    pass
+
+
+_ROOTS = {'/': '/', **{f'{letter}:\\': f'{letter}:\\' for letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'}}
+
+
+def _anchor_root(anchor: str) -> str:
+    root = _ROOTS.get(anchor.upper() if len(anchor) == 3 else anchor)
+    if root is None:
+        raise ExecutionFileInputError('执行文件路径必须是绝对路径。')
+    return root
 
 
 @contextmanager
-def _posix_file(work, parts, create):
+def _posix_file(work, parts, create, allow_empty=False):
     if os.open not in os.supports_dir_fd or not hasattr(os, 'O_NOFOLLOW'):
         raise ProjectError('当前平台不支持安全的执行产物文件读取。', 501)
     with ExitStack() as stack:
         # The filesystem root is the anchor. Opening an absolute work path
         # directly would still follow links in its ancestors. Retain every
         # descriptor so replacing a directory cannot retarget later lookups.
-        parent = os.open(work.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        parent = os.open(_anchor_root(work.anchor), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         stack.callback(os.close, parent)
-        for part in (*work.parts[1:], *parts[:-1]):
+        for part in work.parts[1:]:
             parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
             stack.callback(os.close, parent)
         flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL) if create else (os.O_RDONLY | os.O_NONBLOCK)
-        fd = os.open(parts[-1], flags | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+        try:
+            for part in parts[:-1]:
+                parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                stack.callback(os.close, parent)
+            fd = os.open(parts[-1], flags | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+        except FileNotFoundError as failure:
+            failure.missing_execution_path = True
+            raise
         stack.callback(os.close, fd)
         facts = os.fstat(fd)
-        if not stat.S_ISREG(facts.st_mode) or (not create and facts.st_size == 0):
-            raise ProjectError('发布产物必须是非空普通文件。')
+        if not stat.S_ISREG(facts.st_mode) or (not create and not allow_empty and facts.st_size == 0):
+            raise ExecutionFileInputError('发布产物必须是非空普通文件。')
         duplicate = os.dup(fd)
         try:
             stream = os.fdopen(duplicate, 'wb' if create else 'rb')
@@ -42,10 +64,12 @@ def _posix_file(work, parts, create):
 
 
 @contextmanager
-def execution_file(execution_directory: Path, path: str, *, create=False):
+def execution_file(execution_directory: Path, path: str, *, create=False, allow_empty=False):
     """The host supplies the root; callers may only open descendants of it.
 
     Pin the execution root and user directory components for the operation.
+    Only a failed lookup below the pinned root marks a FileNotFoundError
+    with `missing_execution_path`.
     Both implementations open its ancestry without links; after binding the
     root Windows releases lookup-only ancestors to permit project commits.
     Outputs are created exclusively. Failed POSIX writes may leave a partial
@@ -70,15 +94,50 @@ def execution_file(execution_directory: Path, path: str, *, create=False):
     parts = candidate.relative_to(work).parts
     if os.name == 'nt':
         from opendirector.infrastructure.windows_execution_files import open_file
+        opener = open_file(work, parts, create)
     else:
-        open_file = _posix_file
-    with open_file(work, parts, create) as stream:
+        opener = _posix_file(work, parts, create, allow_empty=allow_empty)
+    with opener as stream:
         facts = os.fstat(stream.fileno())
-        if not stat.S_ISREG(facts.st_mode) or (not create and facts.st_size == 0):
-            raise ProjectError('发布产物必须是非空普通文件。')
+        if not stat.S_ISREG(facts.st_mode) or (not create and not allow_empty and facts.st_size == 0):
+            raise ExecutionFileInputError('发布产物必须是非空普通文件。')
         if facts.st_nlink != 1:
             raise ProjectError('执行文件不能包含硬链接。', 403, code='execution_file_link')
         yield stream
         if create:
             stream.flush()
             os.fsync(stream.fileno())
+
+
+def validate_execution_subdir(execution_directory: Path, path: str, *, create: bool = False) -> Path:
+    work = Path(os.path.abspath(execution_directory))
+    candidate = Path(path)
+    if os.name == 'nt':
+        from opendirector.infrastructure.windows_execution_files import validate_path
+        try:
+            validate_path(execution_directory)
+            validate_path(work)
+            validate_path(candidate)
+        except OSError:
+            raise ProjectError('只能发布本轮执行目录中的文件。', 403) from None
+    target = Path(os.path.abspath(candidate if candidate.is_absolute() else work / candidate))
+    if not target.is_relative_to(work):
+        raise ProjectError('只能发布本轮执行目录中的文件。', 403)
+    ancestor = Path(work.anchor)
+    for part in work.parts[1:]:
+        ancestor = ancestor / part
+        if is_reparse_or_link(ancestor):
+            raise ProjectError('执行文件目录不能包含符号链接。', 403)
+    cur = work
+    for seg in target.relative_to(work).parts:
+        cur = cur / seg
+        if is_reparse_or_link(cur):
+            raise ProjectError('执行文件目录不能包含符号链接。', 403)
+        try:
+            if not stat.S_ISDIR(cur.stat().st_mode):
+                raise ProjectError('执行输出路径必须是目录。', 422, code='invalid_input')
+        except FileNotFoundError:
+            pass
+        if create:
+            cur.mkdir(exist_ok=True)
+    return target

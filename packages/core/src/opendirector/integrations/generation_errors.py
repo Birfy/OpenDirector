@@ -11,13 +11,16 @@ from opendirector.integrations.http_settings import MODEL_JOB_CONTEXT
 
 logger = logging.getLogger(__name__)
 
+# HTTP statuses under which a polled vLLM video job may still carry its own failed status.
+_VIDEO_FAILURE_STATUSES = {400, 500}
+
 _REASONS = {
     'input': ('生成服务拒绝了输入内容或参数。', '请检查生成要求、参数和模型支持范围。'),
     'reference': ('生成服务拒绝了参考素材。', '请更换符合服务要求的参考素材，再决定是否重新生成。'),
     'authentication': ('生成服务鉴权失败。', '请在设置中检查 API Key。'),
     'permission': ('生成服务拒绝了访问请求。', '请检查 API Key 是否正确及有效、模型调用权限和服务安全策略。'),
     'quota': ('模型账户余额或套餐额度不足。', '请核对账户余额和套餐额度。'),
-    'rate_limit': ('模型调用频率或配额受限。', '请核对调用频率及套餐额度后再操作。'),
+    'rate_limit': ('模型服务繁忙或请求受限。', '请稍后再试；批量提交时降低并发或调用频率，并逐步拉长重试间隔。'),
     'temporary': ('生成服务暂时不可用。', '请先核对已有任务，再处理当前步骤。'),
     'provider': ('生成服务未能完成当前操作。', '请核对原任务；错误码和请求标识可用于向供应商排查。'),
 }
@@ -73,7 +76,7 @@ def provider_failure(value, *, stage, headers=None, http_status=None, secrets=()
     elif name.startswith(('quotaexceeded', 'insufficientquota', 'insufficient_quota', 'insufficientbalance', 'accountoverdue',
                           'billinghardlimit', 'billing_hard_limit', 'organizationquota', 'organization_quota')):
         category = 'quota'
-    elif name.startswith(('ratelimit', 'rate_limit', 'throttl')):
+    elif name.startswith(('ratelimit', 'rate_limit', 'throttl')) or code == '1302':
         category = 'rate_limit'
     elif name.startswith(('moderation_blocked', 'moderationblocked', 'content_policy', 'contentpolicy', 'safety_system', 'safetysystem')):
         # OpenAI Images reports refused prompts or pictures as a moderation block.
@@ -96,16 +99,26 @@ def provider_failure(value, *, stage, headers=None, http_status=None, secrets=()
         if code in {'1300', '1301'}:
             message, suggestion = ('供应商判定提示词或参考图片违反内容政策，已拒绝生成。',
                                    '请调整提示词或参考素材后再生成；当前输入和已有结果保留。')
+    if provider == 'minimax':
+        # MiniMax open-platform base_resp.status_code values, delivered with HTTP 200.
+        category = {'1001': 'temporary', '1002': 'rate_limit', '1039': 'rate_limit', '1004': 'authentication',
+                    '2049': 'authentication', '1008': 'quota', '1042': 'input', '2013': 'input'}.get(code, category)
+        message, suggestion = _REASONS[category]
     diagnostic = error.get('message', '')
     diagnostic = diagnostic[:8192].lower() if isinstance(diagnostic, str) else ''
     if http_status in {400, 422} and category == 'input':
-        if 'reference_audio cannot be the only reference' in diagnostic:
+        if re.search(r'\b(?:video|image|audio) item with \d+ embedding tokens, which exceeds the pre-allocated encoder cache size \d+', diagnostic):
+            category, code = 'reference', 'multimodal_encoder_budget'
+            message = '参考素材超过模型服务的多模态编码预算。'
+            suggestion = '请检查模型服务的编码预算或调整参考素材。'
+        elif 'reference_audio cannot be the only reference' in diagnostic:
             category, message = 'reference', '音频参考不能单独使用，请搭配参考图片。'
             suggestion = '保留当前输入，添加参考图片后再生成。'
         elif re.search(r'(?:not support|unsupported|not supported)', diagnostic) and re.search(r'(?:reference_(?:image|video|audio)|image_url|video_url|audio_url|input_audio)', diagnostic):
             category, message = 'reference', '供应商拒绝了参考类型或输入组合。'
             suggestion = '请核对参考类型和生成模式，或选择其他已适配模型；当前输入和已有结果保留。'
-    if name == 'voice_not_found' or (code == '1214' and diagnostic.startswith('音色不存在')):
+    if (name == 'voice_not_found' or provider == 'minimax' and code == '2054'
+            or code == '1214' and diagnostic.startswith('音色不存在')):
         category, message = 'input', '所选音色不存在或不可用。'
         suggestion = '请检查音色 ID 是否属于当前账户可用的音色。'
     elif name == 'inputimagesensitivecontentdetected.privacyinformation':
@@ -121,14 +134,14 @@ def provider_failure(value, *, stage, headers=None, http_status=None, secrets=()
         message = '供应商任务已取消。' if value['status'] == 'cancelled' else '供应商任务已过期。'
     elif http_status == 404:
         message = '供应商未找到该任务。' if stage in {'poll', 'cancel'} else '生成接口或模型不存在。'
-    if stage == 'download':
+    if stage == 'download' and category not in {'authentication', 'permission'}:
         category, message = 'temporary', '生成结果下载失败。'
         suggestion = '请核对原任务和结果链接，恢复下载前不要直接重新生成。'
     terminal_status = None
     if stage == 'poll' and value.get('status') in {'failed', 'cancelled', 'expired'}:
-        # vLLM can return a failed Video object with HTTP 500. A gateway error
+        # vLLM can return a failed Video object with HTTP 400 or 500. A gateway error
         # is not terminal evidence: require the queried job's exact identity.
-        if http_status == 200 or (http_status == 500 and expected_task_id
+        if http_status == 200 or (http_status in _VIDEO_FAILURE_STATUSES and expected_task_id
                 and value.get('object') == 'video' and value.get('id') == expected_task_id):
             terminal_status = value['status']
     if terminal_status == 'failed' and (category == 'temporary' or provider == 'kling' and category == 'provider'):
@@ -141,7 +154,7 @@ def provider_failure(value, *, stage, headers=None, http_status=None, secrets=()
         providerStatus=terminal_status))
 
 
-async def checked(response, *, stage, secrets=()):
+async def checked(response, *, stage, secrets=(), on_rejection=None):
     if 200 <= response.status_code < 300:
         return
     # Error pages may be HTML, huge, or echo credentials and signed URLs. Read a
@@ -155,8 +168,10 @@ async def checked(response, *, stage, secrets=()):
         value = json.loads(body)
     except (ValueError, UnicodeError):
         value = None
+    if on_rejection and len(body) < 65536:
+        on_rejection(response.status_code, value)
     expected_task_id = None
-    if stage == 'poll' and response.status_code == 500:
+    if stage == 'poll' and response.status_code in _VIDEO_FAILURE_STATUSES:
         try:
             match = re.search(r'/videos/([^/]+)$', response.request.url.path)
         except RuntimeError:  # Detached responses cannot prove task identity.
@@ -167,9 +182,20 @@ async def checked(response, *, stage, secrets=()):
         http_status=response.status_code, secrets=secrets, expected_task_id=expected_task_id)
 
 
-def transport_failure(stage, *, timeout=False, status=None):
+def transport_failure(stage, *, timeout=False, status=None, kind=None):
     context = MODEL_JOB_CONTEXT.get()
-    logger.error(f'model.error {json.dumps({"project_id": context[0] if context else None, "job_id": context[1] if context else None, "stage": stage, "error_type": "TimeoutException" if timeout else "HTTPError"})}')
+    logger.error(f'model.error {json.dumps({"project_id": context[0] if context else None, "job_id": context[1] if context else None, "stage": stage, "error_type": kind or ("TimeoutException" if timeout else "HTTPError")})}')
+    if stage == 'check':
+        connect = kind in {'ConnectError', 'ConnectTimeout', 'ProxyError'}
+        code, message = (('chat_connect', '无法连接模型服务。') if connect else
+                         ('chat_timeout', '模型服务未在时限内返回。') if timeout else
+                         ('chat_disconnected', '模型服务连接中断。'))
+        return GenerationError(GenerationFailure(category='temporary', stage=stage, providerCode=code,
+            message=message, suggestion='请检查模型服务和网络后重试。'), status=504 if timeout else 503)
+    if stage == 'submit' and kind in {'ConnectTimeout', 'ConnectError', 'PoolTimeout'}:
+        return GenerationError(GenerationFailure(category='temporary', stage=stage, providerCode='submission_not_sent',
+            message='发送生成请求前未能建立连接。', suggestion='连接恢复后可继续原任务。'),
+            status=status or (504 if timeout else 503))
     unknown = stage == 'submit'
     return GenerationError(GenerationFailure(category='submission_unknown' if unknown else 'temporary', stage=stage,
         message='生成请求的提交结果不明。' if unknown else '生成服务连接超时或中断。',
@@ -177,10 +203,10 @@ def transport_failure(stage, *, timeout=False, status=None):
         status=status or (504 if timeout else 503))
 
 
-def protocol_failure(stage, *, message='生成服务返回了无法识别或不完整的结果。'):
+def protocol_failure(stage, *, message='生成服务返回了无法识别或不完整的结果。', suggestion=None):
     context = MODEL_JOB_CONTEXT.get()
     logger.error(f'model.error {json.dumps({"project_id": context[0] if context else None, "job_id": context[1] if context else None, "stage": stage, "error_type": "ProtocolError"})}')
     unknown = stage == 'submit'
     return GenerationError(GenerationFailure(category='submission_unknown' if unknown else 'protocol', stage=stage,
         message=message,
-        suggestion='请先核对请求是否已被接收，避免重复生成。' if unknown else '请核对原任务状态和接口协议。'))
+        suggestion=suggestion or ('请先核对请求是否已被接收，避免重复生成。' if unknown else '请检查模型服务的响应格式。' if stage == 'check' else '请核对原任务状态和接口协议。')))
