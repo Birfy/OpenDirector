@@ -1,13 +1,15 @@
 import { createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import type { ChatAsset } from "../../src/backend/chat";
-import { assetDisplayName } from "../../src/canvas/assetNames.ts";
-import { ChatReferenceChip } from "../../src/canvas/ChatReferenceChip";
-import { setActiveLocale, translate } from "../../src/i18n/messages";
-import type { Locale } from "../../src/i18n/types";
-import "../../src/canvas/assistant-panel.css";
-import "../../src/canvas/assistant-experience.css";
-import "../../src/canvas/reference-mentions.css";
+import type { ChatAsset, ChatMessage } from "../../apps/web/src/backend/chat";
+import { assetDisplayName } from "../../apps/web/src/features/library/assetNames.ts";
+import { SentUserMessageParts } from "../../apps/web/src/features/assistant/SentUserMessageParts";
+import { setActiveLocale, translate } from "../../apps/web/src/i18n/messages";
+import type { Translate } from "../../apps/web/src/i18n/I18nProvider";
+import type { Locale } from "../../apps/web/src/i18n/types";
+import type { ReferenceContent } from "../../apps/web/src/features/assistant/chatReferenceContent.ts";
+import "../../apps/web/src/features/assistant/assistant-panel.css";
+import "../../apps/web/src/features/assistant/assistant-experience.css";
+import "../../apps/web/src/features/canvas/reference-mentions.css";
 
 const LONG_ZH =
   "角色三视图设定稿：在同一张画面中并排绘制同一人物的正面、侧面（90度侧脸）和背面三个视角，三个人物高度尽量一致、脚部处于同一水平线，穿着与发型在三视图中完全一致.png";
@@ -31,11 +33,46 @@ const videoAsset = (id: string, name: string): ChatAsset => ({
   fingerprint: `fp-${id}`,
 });
 
-function bubble(key: string, children: ReactNode, toggleLabel: string) {
+const reference = (asset: ChatAsset) => ({
+  type: "reference" as const,
+  assetId: asset.id,
+  name: asset.name,
+});
+
+function sentMessage(
+  id: string,
+  assets: ChatAsset[],
+  content: ReferenceContent,
+): ChatMessage {
+  return {
+    id,
+    role: "user",
+    status: "complete",
+    text: content.map((part) => (part.type === "text" ? part.text : part.name)).join(""),
+    content,
+    assets,
+  };
+}
+
+function bubble(
+  key: string,
+  message: ChatMessage,
+  t: Translate,
+  toggleLabel: string,
+): ReactNode {
   return createElement(
     "article",
     { key, className: "cw-assistant-message is-user", "data-case": key },
-    createElement("div", { className: "cw-assistant-message-text" }, children),
+    createElement(
+      "div",
+      { className: "cw-assistant-message-text" },
+      createElement(SentUserMessageParts, {
+        message,
+        masked: false,
+        assetPreviews: {},
+        t,
+      }),
+    ),
     createElement(
       "div",
       { className: "cw-chat-attachments" },
@@ -78,14 +115,12 @@ export function mountReferenceOverflow(element: HTMLElement) {
     ) {
       setActiveLocale(locale);
       document.documentElement.dataset.theme = theme;
-      const chipLabel = (name: string) =>
-        translate(locale, "assistant.reference.chip", {
-          name: assetDisplayName(name),
-        });
+      const t = ((key, params) => translate(locale, key, params)) as Translate;
       const toggle = translate(locale, "assistant.media.collapse");
       const longImage = imageAsset("long-image", LONG_ZH);
       const shortVideo = videoAsset("short-video", SHORT_ZH);
       const longEnglish = imageAsset("long-en", LONG_EN);
+      const iconOnly = imageAsset("icon-only", "");
       root.render(
         createElement(
           "aside",
@@ -100,70 +135,60 @@ export function mountReferenceOverflow(element: HTMLElement) {
           },
           bubble(
             "long-zh",
-            [
-              "参考视频",
-              createElement(ChatReferenceChip, {
-                key: "short",
-                name: shortVideo.name,
-                assetId: shortVideo.id,
-                asset: shortVideo,
-                ariaLabel: chipLabel(shortVideo.name),
-              }),
-              "替换成",
-              createElement(ChatReferenceChip, {
-                key: "long",
-                name: longImage.name,
-                assetId: longImage.id,
-                asset: longImage,
-                ariaLabel: chipLabel(longImage.name),
-              }),
-              "，场景为 nvdia 大楼",
-            ],
+            sentMessage(
+              "long-zh",
+              [shortVideo, longImage],
+              [
+                { type: "text", text: "参考视频" },
+                reference(shortVideo),
+                { type: "text", text: "替换成" },
+                reference(longImage),
+                { type: "text", text: "，场景为 nvdia 大楼" },
+              ],
+            ),
+            t,
             toggle,
           ),
           bubble(
             "long-en",
-            [
-              "Replace ",
-              createElement(ChatReferenceChip, {
-                key: "en",
-                name: longEnglish.name,
-                assetId: longEnglish.id,
-                asset: longEnglish,
-                ariaLabel: chipLabel(longEnglish.name),
-              }),
-              " in this shot.",
-            ],
+            sentMessage(
+              "long-en",
+              [longEnglish],
+              [
+                { type: "text", text: "Replace " },
+                reference(longEnglish),
+                { type: "text", text: " in this shot." },
+              ],
+            ),
+            t,
             toggle,
           ),
           bubble(
             "short-only",
-            [
-              "只用",
-              createElement(ChatReferenceChip, {
-                key: "short-only",
-                name: shortVideo.name,
-                assetId: shortVideo.id,
-                asset: shortVideo,
-                ariaLabel: chipLabel(shortVideo.name),
-              }),
-              "即可",
-            ],
+            sentMessage(
+              "short-only",
+              [shortVideo],
+              [
+                { type: "text", text: "只用" },
+                reference(shortVideo),
+                { type: "text", text: "即可" },
+              ],
+            ),
+            t,
             toggle,
           ),
           bubble(
             "icon-only",
-            [
-              "图标",
-              createElement(ChatReferenceChip, {
-                key: "icon",
-                name: "",
-                assetId: "icon-only",
-                asset: imageAsset("icon-only", ""),
-                ariaLabel: chipLabel(""),
-              }),
-              "引用",
-            ],
+            sentMessage(
+              "icon-only",
+              [iconOnly],
+              [
+                { type: "text", text: "图标" },
+                reference(iconOnly),
+                { type: "text", text: "引用" },
+              ],
+            ),
+            t,
             toggle,
           ),
           createElement(

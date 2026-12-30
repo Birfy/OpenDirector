@@ -7,9 +7,39 @@ from pydantic import Field, model_validator
 from opendirector.domain.projects import ProjectError
 
 from .assets import AssetRef
-from .base import CanvasItemVersion, Contract, Identifier, Point, Positive, ProjectEntity, unique
+from .base import CanvasColor, CanvasItemVersion, Contract, Identifier, Point, Positive, ProjectEntity, unique
 from .generation import FollowingSource, GenerationSpec, ResolvedReference, validate_generation
 from .models import ModelConfigPublic
+from .segment_run import SegmentRunPlan
+
+
+def visible_item_ids(snapshot):
+    items = {item.id: item for item in snapshot.canvasItems}
+    states = {}
+    for item in snapshot.canvasItems:
+        chain, current = [], item
+        while current is not None and current.id not in states:
+            chain.append(current)
+            current = items.get(current.parentId)
+        visible = states[current.id] if current else True
+        for value in reversed(chain):
+            visible = visible and value.visible
+            states[value.id] = visible
+    return {key for key, visible in states.items() if visible}
+
+
+def canvas_origin(parent_id, lookup, *, item_id=None):
+    """Add every ancestor position in the same world coordinate space."""
+    x = y = 0
+    seen = set() if item_id is None else {item_id}
+    while parent_id is not None:
+        if parent_id in seen:
+            raise ValueError('Canvas group hierarchy contains a cycle')
+        seen.add(parent_id)
+        position, parent_id = lookup(parent_id)
+        x += position.x
+        y += position.y
+    return Point(x=x, y=y)
 
 
 class FollowingReferenceSource(Contract):
@@ -28,7 +58,7 @@ class CanvasReferenceSources(Contract):
     pinned: PinnedReferenceSource = Field(description='Source fields for a pinned reference retaining its canvas connection.')
 
 
-CanvasKind = Literal['text', 'image', 'video', 'audio', 'file', 'group', 'timeline', 'subject', 'stack', 'tool', 'external']
+CanvasKind = Literal['text', 'image', 'video', 'audio', 'file', 'group', 'timeline', 'subject', 'stack', 'tool', 'external', 'motion', 'character_workshop']
 MediaRole = Literal['empty', 'material', 'generation']
 
 AUDIO_CARD_SIZE = (300, 112)
@@ -60,7 +90,7 @@ class GenerationSpecRef(Contract):
 class EditorRef(Contract):
     objectType: Literal['editor_document'] = Field(default='editor_document', description='Referenced business object type.')
     id: UUID = Field(description='Referenced editable document ID.')
-    kind: Literal['timeline', 'subject', 'stack', 'tool', 'director', 'layers', 'image_crop', 'media_edit'] = Field(description='Business object or media type.')
+    kind: Literal['timeline', 'subject', 'stack', 'tool', 'director', 'layers', 'image_crop', 'media_edit', 'motion', 'character_workshop'] = Field(description='Business object or media type.')
 
 
 class EmptyBinding(Contract):
@@ -103,6 +133,7 @@ class CanvasItemBase(ProjectEntity):
     height: Positive = Field(default=198, description='Height in pixels.')
     zIndex: int = Field(default=0, strict=True, description='Canvas stacking order.')
     locked: bool = Field(default=False, description='Whether edits to this object are blocked.')
+    color: CanvasColor | None = Field(default=None, exclude_if=lambda value: not value, description='Group background color in #RRGGBB format.')
     visible: bool = Field(default=True, description='Whether this object is displayed.')
     parentId: UUID | None = Field(default=None, description='Parent canvas group ID, or null for the root.')
     tags: tuple[Identifier, ...] = Field(default=(), description='User-defined search tags.')
@@ -121,7 +152,8 @@ class MediaCanvasItem(CanvasItemBase):
 
     @model_validator(mode='after')
     def media_role(self):
-        if self.binding.role == 'generation' and self.binding.materialOverride is not None and self.binding.materialOverride.kind != self.kind:
+        override = self.binding.materialOverride if self.binding.role == 'generation' else None
+        if override and override.kind != self.kind and not (self.kind == 'audio' and override.kind == 'video'):
             raise ValueError('A generation node can only retain an explicit output of the same kind')
         if self.binding.role == 'material' and self.binding.objectRef.kind != self.kind:
             raise ValueError('Material asset kind differs from canvas item kind')
@@ -184,17 +216,86 @@ class ToolCanvasItem(EditorCanvasItem):
     kind: Literal['tool'] = Field(description='Business object or media type.')
 
 
+class CharacterWorkshopCanvasItem(EditorCanvasItem):
+    kind: Literal['character_workshop'] = Field(description='Character replacement workshop.')
+
+
 class DirectorCanvasItem(EditorCanvasItem):
     kind: Literal['external'] = Field(description='Business object or media type.')
 
 
+class WorkflowClip(Contract):
+    itemId: UUID = Field(description='Generation canvas node providing the raw video.')
+    inFrame: Annotated[int, Field(strict=True, ge=0, le=4095)] = Field(description='First retained frame in playback order.')
+    outFrame: Annotated[int, Field(strict=True, ge=1, le=4096)] = Field(description='Exclusive end of the retained frames.')
+    reverse: bool = Field(default=False, description='Reverse the raw window before keeping the selected frames.')
+    frameLimit: Annotated[int, Field(strict=True, ge=1, le=4096)] | None = Field(
+        default=None, description='Optional cap on the raw window before reversal.')
+
+    @model_validator(mode='after')
+    def frame_window(self):
+        if self.outFrame <= self.inFrame or (self.frameLimit is not None and self.outFrame > self.frameLimit):
+            raise ValueError('Invalid workflow frame window')
+        return self
+
+
+class GroupAssembly(Contract):
+    timelineItemId: UUID = Field(description='Timeline canvas node receiving the assembled clips.')
+    outputItemId: UUID = Field(description='Stable canvas node ID for the published video.')
+    clips: tuple[WorkflowClip, ...] = Field(min_length=1, max_length=50, description='Generated clips in assembly order.')
+    requireTimelineGuides: bool = Field(default=False, strict=True, exclude_if=lambda value: not value,
+        description='Required for H3 segmented plans. A confirmed plan keeps its guide requirement when its assembly is edited.')
+    guideExemptItemId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='The only generation anchor that may omit a timeline guide. Omit this to require a guide on every clip.')
+
+    @model_validator(mode='after')
+    def distinct_items(self):
+        clip_ids = {clip.itemId for clip in self.clips}
+        ids = {self.timelineItemId, self.outputItemId, *clip_ids}
+        if len(ids) != len(self.clips) + 2:
+            raise ValueError('Assembly nodes must have distinct identities')
+        if self.guideExemptItemId is not None and (not self.requireTimelineGuides or self.guideExemptItemId not in clip_ids):
+            raise ValueError('The guide-exempt anchor must be a clip in a guide-required assembly')
+        return self
+
+
+class MotionCanvasItem(EditorCanvasItem):
+    kind: Literal['motion'] = Field(description='Business object or media type.')
+
+
 class GroupCanvasItem(CanvasItemBase):
     kind: Literal['group'] = Field(description='Business object or media type.')
+    autoLayout: Literal['run', 'pipeline'] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Opt this top-level group into automatic layout for Runs or Pipelines.')
+    runPlan: SegmentRunPlan | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Frozen plan assigned only by the Run publication command.')
+    draftRunPlan: SegmentRunPlan | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Editable plan input from a published Run. Publish it before starting execution.')
+    runPlanItemId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Read-only canvas node showing the published plan.')
+    runDefinitionId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Publication command ID identifying this frozen Run definition.')
+    runPlanLocale: Literal['zh-CN', 'en-US'] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Language of the visible Run plan.')
+    runPlanNotes: str | None = Field(default=None, exclude_if=lambda value: value is None, max_length=16000,
+        description='Editable notes accompanying the Run plan.')
+    assembly: GroupAssembly | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional frame-accurate assembly after the group generation run.')
     binding: ContainerBinding = Field(default_factory=lambda: ContainerBinding(role='container'), description='Business object displayed by this canvas item.')
+
+    @model_validator(mode='after')
+    def published_plan(self) -> 'GroupCanvasItem':
+        if self.runPlan is not None and (
+                self.runPlanItemId is None or self.runDefinitionId is None or self.assembly is None
+                or self.draftRunPlan is not None):
+            raise ValueError('Published plans require a plan card, a definition ID and an assembly.')
+        if self.runPlan is None and (self.runPlanItemId is not None or self.runDefinitionId is not None):
+            raise ValueError('Only published plans can reference a plan card or definition ID.')
+        return self
 
 
 CanvasItem = Annotated[TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem |
-    SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | GroupCanvasItem,
+    CharacterWorkshopCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem,
     Field(discriminator='kind')]
 
 RoleAction = Literal['configure_generation', 'save_manual_text', 'upload_material', 'add_reference', 'accept_generation', 'select_result']
@@ -243,7 +344,7 @@ def node_capabilities(item: CanvasItem, *, spec: GenerationSpec | None = None,
     generate = False
     if configure and matching and model is not None:
         try:
-            validate_generation(spec, model, references)
+            validate_generation(spec, model, references, submitting=True)
             generate = True
         except (ValueError, ProjectError):
             pass
