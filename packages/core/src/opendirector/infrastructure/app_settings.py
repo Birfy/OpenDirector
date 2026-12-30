@@ -1,17 +1,50 @@
 """Locked, atomic storage for application preferences; invalid files are retained."""
 
+import os
 from pathlib import Path
+import re
 
 from filelock import FileLock
 
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.settings import GeneralSettingsPatch, SettingsRecord
+from opendirector.domain.settings import (
+    DEFAULT_CREATION_UPLOAD_RETENTION_DAYS, DEFAULT_TIMELINE_PACKAGE_IMPORT_TTL_DAYS,
+    DEFAULT_VIDEO_LIMIT_MIB, MAX_CREATION_UPLOAD_RETENTION_DAYS, GeneralSettingsPatch,
+    SettingsRecord,
+)
 from opendirector.infrastructure.local_projects import child, read_json, write_json
+from opendirector.installation import legacy_state_file
+
+
+def default_video_limit_mib():
+    value = os.environ.get('OPENDIRECTOR_GENERATED_VIDEO_MAX_MIB', '')
+    if re.fullmatch(r'[0-9]{1,4}', value) and 1 <= int(value) <= 1024:
+        return int(value)
+    return DEFAULT_VIDEO_LIMIT_MIB
+
+
+def default_creation_upload_retention_days():
+    value = os.environ.get('OPENDIRECTOR_CREATION_UPLOAD_RETENTION_DAYS', '')
+    if re.fullmatch(r'[0-9]{1,4}', value) and 1 <= int(value) <= MAX_CREATION_UPLOAD_RETENTION_DAYS:
+        return int(value)
+    return DEFAULT_CREATION_UPLOAD_RETENTION_DAYS
+
+
+def creation_upload_retention_seconds():
+    return default_creation_upload_retention_days() * 86400
+
+
+def default_timeline_package_import_ttl_days():
+    value = os.environ.get('OPENDIRECTOR_TIMELINE_PACKAGE_IMPORT_TTL_DAYS', '')
+    if re.fullmatch(r'[0-9]{1,4}', value) and 1 <= int(value) <= 3650:
+        return int(value)
+    return DEFAULT_TIMELINE_PACKAGE_IMPORT_TTL_DAYS
 
 
 class AppSettings:
     def __init__(self, repository: Path):
-        directory = repository.resolve() / '.opendirector'
+        self.repository = repository.resolve()
+        directory = self.repository / '.opendirector'
         if directory.is_symlink():
             raise ProjectError('应用设置目录不能是符号链接。', 409)
         directory.mkdir(parents=True, exist_ok=True)
@@ -19,23 +52,46 @@ class AppSettings:
         self.lock = FileLock(directory / 'settings.lock', timeout=15)
 
     def _read(self):
-        if not self.path.exists() and not self.path.is_symlink():
-            return SettingsRecord()
+        path = self.path
+        if not path.exists() and not path.is_symlink():
+            path = legacy_state_file(self.repository, 'settings.json')
+            if path is None:
+                return SettingsRecord()
+        return self._read_path(path)
+
+    @staticmethod
+    def _read_path(path: Path) -> SettingsRecord:
         try:
-            value = read_json(self.path)
-            if not isinstance(value, dict) or set(value) != {'version', 'removeWatermark'} or value.get('version') != 1:
+            value = read_json(path)
+            if not isinstance(value, dict) or 'removeWatermark' not in value or value.get('version') != 1:
                 raise ValueError()
             return SettingsRecord.model_validate(value)
         except (ValueError, TypeError, ProjectError):
             raise ProjectError('应用设置文件无法读取，请检查 .opendirector/settings.json；原文件未覆盖。', 409) from None
 
+    def adopt_legacy(self, path: Path) -> None:
+        with self.lock:
+            if not self.path.exists() and not self.path.is_symlink():
+                write_json(self.path, self._read_path(path).model_dump(exclude_none=True))
+
+    @staticmethod
+    def _public(record):
+        return {'removeWatermark': record.removeWatermark,
+                'generatedVideoMaxMiB': record.generatedVideoMaxMiB or default_video_limit_mib()}
+
     def get(self):
         with self.lock:
-            return self._read().model_dump(exclude={'version'})
+            return self._public(self._read())
+
+    def generated_video_limit_mib(self):
+        return self.get()['generatedVideoMaxMiB']
+
+    def timeline_package_import_ttl_days(self):
+        return default_timeline_package_import_ttl_days()
 
     def update(self, value):
         patch = GeneralSettingsPatch.model_validate(value)
         with self.lock:
-            record = self._read().model_copy(update=patch.model_dump())
-            write_json(self.path, record.model_dump())
-            return record.model_dump(exclude={'version'})
+            record = self._read().model_copy(update=patch.model_dump(exclude_unset=True))
+            write_json(self.path, record.model_dump(exclude_none=True))
+            return self._public(record)
