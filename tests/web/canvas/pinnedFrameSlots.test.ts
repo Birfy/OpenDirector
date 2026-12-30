@@ -558,7 +558,6 @@ test("swapping two pinned frame slots exchanges their reference ids", () => {
   assert.equal(frameSlotValue(swapped, "last"), PINNED_FRAME_PREFIX + "r1");
 });
 
-// F1: Shared generation admission for pinned-only and mixed followed/pinned frames
 test("F1: pinned-only and mixed frames flow through precheck, backendReferences, backendBlocker, and serviceGenerationPlan", () => {
   const i2vOnly: ModelConfig = {
     id: crypto.randomUUID(),
@@ -625,7 +624,6 @@ test("F1: pinned-only and mixed frames flow through precheck, backendReferences,
     { id: "asset-3", kind: "image" as const, name: "extra.png" },
   ];
 
-  // 1) Pinned-only first frame with BLANK prompt on prompt-optional-with-media + i2v-only model
   const pinnedOnlyBlank = createNode("video", { x: 0, y: 0 }, {
     title: "pinned-only-blank",
     prompt: "",
@@ -669,7 +667,6 @@ test("F1: pinned-only and mixed frames flow through precheck, backendReferences,
     assert.equal(ref3?.contextOnly, true);
   }
 
-  // 2) Pinned-only first frame with NONBLANK prompt
   const pinnedOnlyPrompt = structuredClone(pinnedOnlyBlank);
   pinnedOnlyPrompt.data.prompt = "Camera pushes in";
   pinnedOnlyPrompt.data.settings!.prompt = "Camera pushes in";
@@ -682,7 +679,6 @@ test("F1: pinned-only and mixed frames flow through precheck, backendReferences,
   });
   assert.equal(promptPlan.status, "ready");
 
-  // 3) Mixed followed first frame + pinned last frame (both counted, both non-contextOnly)
   const followed = createNode("image", { x: 0, y: 0 }, {
     title: "follow.png",
     src: "data:image/png;base64,AA==",
@@ -727,7 +723,6 @@ test("F1: pinned-only and mixed frames flow through precheck, backendReferences,
     assert.equal(pinnedInput?.contextOnly, false);
   }
 
-  // 4) Mixed followed + pinned with same backendAssetId still preserves the pinned frame slot
   const sameAssetFollow = createNode("image", { x: 0, y: 0 }, {
     title: "same.png",
     src: "data:image/png;base64,AA==",
@@ -742,7 +737,6 @@ test("F1: pinned-only and mixed frames flow through precheck, backendReferences,
   assert.equal(sameAssetPinned.length, 1);
   assert.equal(sameAssetPinned[0]!.pinnedReferenceId, "ref-2");
 
-  // 5) Missing pinned media blocks with firstFrameMissing / lastFrameMissing
   const missingFirst = backendBlocker(
     { ...pinnedOnlyPrompt.data.settings!, firstFrameReferenceId: "ref-missing" },
     [],
@@ -762,7 +756,6 @@ test("F1: pinned-only and mixed frames flow through precheck, backendReferences,
   );
   assert.notEqual(missingLast, null);
 
-  // 6) Provider-specific checks: RunningHub & sandai_magi
   const runninghub: ModelConfig = {
     ...i2vOnly,
     id: crypto.randomUUID(),
@@ -838,7 +831,6 @@ test("F1: pinned-only and mixed frames flow through precheck, backendReferences,
   );
 });
 
-// F2: Duplicate slot selection & RunningHub opposite-slot clearing
 test("F2: duplicate pinned selection clears opposite slot (first->last and last->first) and preserves RunningHub node guard", async () => {
   const baseSettings = {
     ...generationDefaults("video"),
@@ -847,7 +839,6 @@ test("F2: duplicate pinned selection clears opposite slot (first->last and last-
     lastFrameReferenceId: "r2",
   };
 
-  // first -> last duplicate pinned reference
   const movedToLast = changeGenerationSettings(
     baseSettings,
     frameSlotPatch("last", PINNED_FRAME_PREFIX + "r1", baseSettings),
@@ -855,7 +846,6 @@ test("F2: duplicate pinned selection clears opposite slot (first->last and last-
   assert.equal(movedToLast.firstFrameReferenceId, undefined);
   assert.equal(movedToLast.lastFrameReferenceId, "r1");
 
-  // last -> first duplicate pinned reference
   const movedToFirst = changeGenerationSettings(
     movedToLast,
     frameSlotPatch("first", PINNED_FRAME_PREFIX + "r1", movedToLast),
@@ -863,7 +853,6 @@ test("F2: duplicate pinned selection clears opposite slot (first->last and last-
   assert.equal(movedToFirst.firstFrameReferenceId, "r1");
   assert.equal(movedToFirst.lastFrameReferenceId, undefined);
 
-  // Mixed slots keep opposite slot intact
   const mixed = changeGenerationSettings(
     { ...generationDefaults("video"), videoMode: "first-last" as const, firstFrameNodeId: "node-a" },
     frameSlotPatch("last", PINNED_FRAME_PREFIX + "r1", {
@@ -873,7 +862,6 @@ test("F2: duplicate pinned selection clears opposite slot (first->last and last-
   assert.equal(mixed.firstFrameNodeId, "node-a");
   assert.equal(mixed.lastFrameReferenceId, "r1");
 
-  // RunningHub node duplicate clears opposite slot; non-RunningHub keeps node duplicate behavior
   const rhNode = changeGenerationSettings(
     { ...generationDefaults("video"), videoMode: "first-last" as const, firstFrameNodeId: "node-a" },
     frameSlotPatch("last", "node-a", { firstFrameNodeId: "node-a" }, "runninghub"),
@@ -888,7 +876,6 @@ test("F2: duplicate pinned selection clears opposite slot (first->last and last-
   assert.equal(nonRhNode.firstFrameNodeId, "node-a");
   assert.equal(nonRhNode.lastFrameNodeId, "node-a");
 
-  // Save & reopen after first->last duplicate selection keeps last_frame without dropping
   const { projection, references, current } = scenario(["first_frame", "last_frame"]);
   const restored = await projection.read();
   projection.baseline = restored;
@@ -908,7 +895,6 @@ test("F2: duplicate pinned selection clears opposite slot (first->last and last-
   );
 });
 
-// F3: Copy/paste & duplicate remap pinned frame reference IDs, and rebase groups them in video_references
 test("F3: pasteFragment (paste & duplicate) remaps firstFrameReferenceId/lastFrameReferenceId and canvasRebase conflicts on concurrent slot edits", () => {
   const original = createNode("video", { x: 0, y: 0 }, {
     title: "shot",
@@ -958,7 +944,6 @@ test("F3: pasteFragment (paste & duplicate) remaps firstFrameReferenceId/lastFra
     );
   }
 
-  // Rebase conflict when local sets firstFrameNodeId while remote sets firstFrameReferenceId
   const baseDoc = { ...createDocument("rebase-test"), nodes: [original] };
   const localDoc = structuredClone(baseDoc);
   localDoc.nodes[0]!.data.settings!.firstFrameNodeId = "node-1";
@@ -970,14 +955,12 @@ test("F3: pasteFragment (paste & duplicate) remaps firstFrameReferenceId/lastFra
   assert.ok(rebased.conflicts[0]!.groups.includes("video_references"));
 });
 
-// F4: Reference-mode round trip preserves explicit [ref1, ref0] selection across read/reload while in reference mode
-test("F4: reference-mode round trip preserves swapped pinned slots [ref1, ref0] including reload while in reference mode", async () => {
+test("F4: reference-mode round trip persists swapped pinned slots in project snapshot for a fresh client", async () => {
   const { projection, references, current } = scenario(["first_frame", "last_frame"]);
   const restored = await projection.read();
   projection.baseline = restored;
   projection.basis = current();
 
-  // Swap to deliberate [ref1, ref0]
   const doc = structuredClone(restored);
   doc.nodes[0]!.data.settings = changeGenerationSettings(
     doc.nodes[0]!.data.settings!,
@@ -986,35 +969,89 @@ test("F4: reference-mode round trip preserves swapped pinned slots [ref1, ref0] 
   await projection.save(structuredClone(doc));
   assert.equal(current().references[0]!.role, "last_frame");
   assert.equal(current().references[1]!.role, "first_frame");
+  assert.equal(
+    (current().generationSpecs[0] as Extract<GenerationSpec, { kind: "video" }>).parameters.frameSlots,
+    undefined,
+  );
 
-  // Switch to reference mode and save
   const refDoc = structuredClone(await projection.read());
   refDoc.nodes[0]!.data.settings!.videoMode = "reference";
   await projection.save(structuredClone(refDoc));
   assert.equal(current().references[0]!.role, "reference");
   assert.equal(current().references[1]!.role, "reference");
+  assert.deepEqual(
+    (current().generationSpecs[0] as Extract<GenerationSpec, { kind: "video" }>).parameters.frameSlots,
+    { first: references[1]!.id, last: references[0]!.id },
+  );
 
-  // Simulate reload while in reference mode (fresh projection read from backend snapshot)
-  const afterReloadInRefMode = await projection.read();
+  const freshClient = new CreationClient(base.project.id);
+  freshClient.install(structuredClone(current()));
+  freshClient.view = async () => ({
+    projectId: freshClient.id,
+    clientId: crypto.randomUUID(),
+    viewport: { x: 0, y: 0, zoom: 1 },
+    selectedItemIds: [],
+    activeEditorId: null,
+    playheads: [],
+    generationCounts: {},
+  });
+  const freshProjection = new CreationProjection(freshClient);
+  const afterReloadInRefMode = await freshProjection.read();
   const reloadedSettings = afterReloadInRefMode.nodes[0]!.data.settings!;
   assert.equal(reloadedSettings.videoMode, "reference");
   assert.equal(reloadedSettings.firstFrameReferenceId, references[1]!.id);
   assert.equal(reloadedSettings.lastFrameReferenceId, references[0]!.id);
 
-  // Switch back to first-last and run the same fillConnectedFrames + fillPinnedFrames as NodeComposer
-  const switchedBack = fillPinnedFrames(
-    fillConnectedFrames({ ...reloadedSettings, videoMode: "first-last" }, []),
-    [
-      { referenceId: references[0]!.id, assetId: images[0]!.id, name: "a" },
-      { referenceId: references[1]!.id, assetId: images[1]!.id, name: "b" },
-    ],
-  );
-  assert.equal(switchedBack.firstFrameReferenceId, references[1]!.id);
-  assert.equal(switchedBack.lastFrameReferenceId, references[0]!.id);
-
   const backDoc = structuredClone(afterReloadInRefMode);
-  backDoc.nodes[0]!.data.settings = switchedBack;
+  backDoc.nodes[0]!.data.settings = { ...reloadedSettings, videoMode: "first-last" };
+  projection.baseline = afterReloadInRefMode;
+  projection.basis = current();
   await projection.save(backDoc);
   assert.equal(current().references[0]!.role, "last_frame");
   assert.equal(current().references[1]!.role, "first_frame");
+  assert.equal(
+    (current().generationSpecs[0] as Extract<GenerationSpec, { kind: "video" }>).parameters.frameSlots,
+    undefined,
+  );
+});
+
+test("F4b: single explicit pinned slot survives reference-mode round trip in a fresh client without auto-filling the empty slot", async () => {
+  const { projection, references, current } = scenario(["reference", "first_frame"]);
+  const restored = await projection.read();
+  projection.baseline = restored;
+  projection.basis = current();
+  assert.equal(restored.nodes[0]!.data.settings?.firstFrameReferenceId, references[1]!.id);
+  assert.equal(restored.nodes[0]!.data.settings?.lastFrameReferenceId, undefined);
+
+  const refDoc = structuredClone(restored);
+  refDoc.nodes[0]!.data.settings!.videoMode = "reference";
+  await projection.save(refDoc);
+  assert.deepEqual(
+    (current().generationSpecs[0] as Extract<GenerationSpec, { kind: "video" }>).parameters.frameSlots,
+    { first: references[1]!.id },
+  );
+
+  const freshClient = new CreationClient(base.project.id);
+  freshClient.install(structuredClone(current()));
+  freshClient.view = async () => ({
+    projectId: freshClient.id,
+    clientId: crypto.randomUUID(),
+    viewport: { x: 0, y: 0, zoom: 1 },
+    selectedItemIds: [],
+    activeEditorId: null,
+    playheads: [],
+    generationCounts: {},
+  });
+  const freshDoc = await new CreationProjection(freshClient).read();
+  const updated = applyCommand(freshDoc, {
+    type: "update-node",
+    id: freshDoc.nodes[0]!.id,
+    patch: {
+      data: {
+        settings: { ...freshDoc.nodes[0]!.data.settings!, videoMode: "first-last" },
+      },
+    },
+  });
+  assert.equal(updated.nodes[0]!.data.settings?.firstFrameReferenceId, references[1]!.id);
+  assert.equal(updated.nodes[0]!.data.settings?.lastFrameReferenceId, undefined);
 });

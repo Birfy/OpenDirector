@@ -1,6 +1,6 @@
 import { availabilityBlocker } from "../../backend/availability.ts";
-import { codexFailure } from "./assistantFailure";
-import { canReviewPlan } from "./assistantActivity.ts";
+import { codexFailure, workbuddyLoginFailed } from "./assistantFailure";
+import { canReviewPlan, requestKey } from "./assistantActivity.ts";
 import { assistantTurnId } from "./assistantResults.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { assistantModelSelection, mediaPreference, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection, separateApiModelSelection } from "./agentPreferences";
@@ -22,6 +22,7 @@ import {
   type ConversationSummary,
   chatRuntimeInventory,
   chatRuntimeStatus,
+  recordRuntimeLoginFailure,
   type AgentRuntime,
   type RuntimeInfo,
   streamChat,
@@ -1176,7 +1177,7 @@ export function useAssistantChat(
               messages: previous.messages.map((message) => {
                 if (message.id !== assistantId) return message;
                 const tools = [...(message.tools ?? [])];
-                const index = tools.findIndex((item) => item.id === tool.id);
+                const index = tools.findIndex((item) => requestKey(item) === requestKey(tool));
                 if (index < 0) tools.push(tool);
                 else tools[index] = tool;
                 return { ...message, tools };
@@ -1217,7 +1218,11 @@ export function useAssistantChat(
             }
             if (event.nextTurnId) turnId.current = event.nextTurnId;
             const reply = saved?.messages.at(-1);
-            if (event.error && !reply?.errorWorkspace && reply?.errorCode !== "agent_cli_cleanup_failed" && !codexFailure(reply)) {
+            if (workbuddyLoginFailed(reply)) {
+              recordRuntimeLoginFailure("workbuddy");
+              setRuntimes((items) => items.map((item) =>
+                item.id === "workbuddy" ? { ...item, status: "needs_login" } : item));
+            } else if (event.error && !reply?.errorWorkspace && reply?.errorCode !== "agent_cli_cleanup_failed" && !codexFailure(reply)) {
               setError(displayError(event.error));
             }
           }
