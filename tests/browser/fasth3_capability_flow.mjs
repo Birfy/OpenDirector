@@ -47,6 +47,15 @@ export async function fastH3CapabilityFlow({ page, call, until, projectId, sourc
     await refresh();
     await page.reload();
     await select();
+    const mode = composer.locator(".cw-generation-mode-tooltip select");
+    assert.equal(await mode.inputValue(), "first-last");
+    assert.equal(await mode.evaluate(el => !!el.closest("[title]") || !!el.querySelector("option[title]")), false);
+    await mode.hover();
+    const tip = page.locator('.cw-tooltip[role="tooltip"]');
+    await tip.waitFor();
+    assert.equal(await tip.innerText(), await mode.getAttribute("aria-description"));
+    await page.mouse.move(1, 1);
+    await tip.waitFor({ state: "hidden" });
     const before = await call(path), start = posts.length;
     const response = page.waitForResponse((r) => r.url().endsWith("/commands") &&
       r.request().method() === "POST" && r.request().postDataJSON()?.type === "generation.submit");
@@ -94,6 +103,7 @@ export async function fastH3CapabilityFlow({ page, call, until, projectId, sourc
     await select();
     assert.match(await composer.innerText(), /Animate the same image between two keyframes/);
     assert.deepEqual((await call(path)).jobs, complete.jobs);
+    await page.locator(`.react-flow__node[data-id="${target.itemId}"] video.cw-video-preview`).hover();
     await page.waitForFunction((id) => {
       const video = document.querySelector(`.react-flow__node[data-id="${id}"] video.cw-video-preview`);
       return video?.videoWidth === 64 && video.videoHeight === 48 && video.duration > 0;
