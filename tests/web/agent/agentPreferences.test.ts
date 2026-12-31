@@ -351,7 +351,7 @@ import {
     let status = "ready";
     t.mock.method(globalThis, "fetch", async (url: string) => {
       if (url.endsWith("?probe=false")) return Response.json([runtime]);
-      assert.ok(url.endsWith("/workbuddy/status") || url.endsWith("/workbuddy/status?retry=true"));
+      assert.ok(url.endsWith("/workbuddy/status"));
       calls++;
       return Response.json({ ...runtime, status });
     });
@@ -389,7 +389,7 @@ import {
     t.mock.method(globalThis, "fetch", async (url: string) => {
       calls.push(url);
       if (url.endsWith("?probe=false")) return Response.json([codex, { ...codex, id: "claude" }]);
-      assert.ok(url.endsWith("/codex/status") || url.endsWith("/codex/status?retry=true"));
+      assert.ok(url.endsWith("/codex/status"));
       return Response.json({ ...codex, status: "ready" });
     });
 
@@ -401,30 +401,33 @@ import {
     await chatRuntimeStatus("target", "codex");
     assert.equal(calls.filter((url) => url.endsWith("/status")).length, 1);
     await chatRuntimeStatus("target", "codex", undefined, true);
-    assert.equal(calls.filter((url) => url.includes("/status")).length, 2);
-    assert.ok(calls.at(-1)?.endsWith("/codex/status?retry=true"));
+    assert.equal(calls.filter((url) => url.endsWith("/status")).length, 2);
+    assert.ok(calls.at(-1)?.endsWith("/codex/status"));
   });
 
-  test("Claude login failure marks runtime needs_login and clears after a successful turn or retry", async (t) => {
+  test("Claude login failure marks runtime needs_login and only sends retry=true on explicit retry", async (t) => {
     const claude: RuntimeInfo = {
       id: "claude", label: "Claude Code", status: "checking", available: true,
       group: "harness", modelSource: "cli", modelOverride: true,
     };
     const urls: string[] = [];
+    let serverStatus: RuntimeInfo["status"] = "needs_login";
     t.mock.method(globalThis, "fetch", async (url: string) => {
       urls.push(url);
       if (url.endsWith("?probe=false")) return Response.json([claude]);
-      return Response.json({ ...claude, status: "ready" });
+      return Response.json({ ...claude, status: serverStatus });
     });
     recordRuntimeLoginFailure("claude");
     assert.equal((await chatRuntimeInventory("p1"))[0].status, "needs_login");
     assert.equal((await chatRuntimeStatus("p1", "claude")).status, "needs_login");
+    assert.equal((await chatRuntimeStatus("p1", "claude", undefined, true)).status, "needs_login");
+    assert.ok(!urls.some((url) => url.includes("?retry=true")));
+    assert.equal((await chatRuntimeStatus("p1", "claude", undefined, true, true)).status, "needs_login");
+    assert.ok(urls.at(-1)?.endsWith("/claude/status?retry=true"));
+    serverStatus = "ready";
     clearRuntimeLoginFailure("claude");
     assert.equal((await chatRuntimeInventory("p1"))[0].status, "checking");
     assert.equal((await chatRuntimeStatus("p1", "claude")).status, "ready");
-    recordRuntimeLoginFailure("claude");
-    assert.equal((await chatRuntimeStatus("p1", "claude", undefined, true)).status, "ready");
-    assert.ok(urls.at(-1)?.endsWith("/claude/status?retry=true"));
   });
 }
 

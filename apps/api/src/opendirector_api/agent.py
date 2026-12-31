@@ -156,7 +156,7 @@ def revision_error(messages, revision_of, *, recover_streaming: bool = False):
     status = reply.get('status') if reply else None
     if recover_streaming and status == 'streaming':
         status = 'interrupted'
-    if status not in {'stopped', 'interrupted'}:
+    if status not in {'stopped', 'interrupted', 'failed'}:
         return '只能修订已停止的消息。'
     return None
 
@@ -1556,8 +1556,6 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
     @router.get('/runtimes/{runtime}/status')
     async def runtime_detail(project_id: UUID, runtime: Runtime, retry: bool = False):
         await asyncio.to_thread(conversations.path, project_id)
-        if retry:
-            clear_authentication_failure(runtime)
         previous = await asyncio.to_thread(configs.harness_verification_snapshot, runtime)
         status = await runtime_status(runtime)
         if status == 'needs_login':

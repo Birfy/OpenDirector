@@ -60,3 +60,7 @@ export function assistantFailureText(
   if (key) return [t(key), message.errorWorkspace].filter(Boolean).join(" ");
   return message.error ?? "";
 }
+
+export function isEditableReplyStatus(status?: string): boolean {
+  return status === "stopped" || status === "interrupted" || status === "failed";
+}

@@ -186,7 +186,7 @@ export const assistant = {
   "assistant.reply.task": "Task: ",
   "assistant.reply.plan": "Plan",
   "assistant.reply.empty": "This reply produced no content.",
-  "assistant.claude.login": "Claude Code is not signed in. Run claude auth login in a terminal, then try again.",
+  "assistant.claude.login": "Claude Code is not signed in, or its credentials were rejected. Run claude auth login in a terminal, or check your configured gateway endpoint and token, then try again.",
   "assistant.workbuddy.login": "WorkBuddy is signed out or its credentials were rejected. Run codebuddy in a terminal on the computer running OpenDirector and enter /login. If you use an API key, check the key. Then select WorkBuddy Code in the Agent menu and click Check again.",
   "assistant.codex.login": "Codex is signed out or its credentials were rejected. Run codex login in a terminal on the computer running OpenDirector. If you use a custom provider, check its credentials.",
   "assistant.codex.configuration": "Codex could not read its configuration. Run codex login status on the computer running OpenDirector, correct config.toml as shown in the terminal, then check again.",

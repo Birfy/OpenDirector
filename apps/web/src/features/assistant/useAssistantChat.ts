@@ -641,9 +641,9 @@ export function useAssistantChat(
     (model) =>
       model.kind === "agent" && model.id === value.modelSelections.agent,
   );
-  const refreshRuntimes = useCallback(async (runtime: AgentRuntime, signal?: AbortSignal, force = false) => {
+  const refreshRuntimes = useCallback(async (runtime: AgentRuntime, signal?: AbortSignal, force = false, retry = false) => {
     try {
-      const status = await chatRuntimeStatus(projectId, runtime, signal, force);
+      const status = await chatRuntimeStatus(projectId, runtime, signal, force, retry);
       if (!signal?.aborted && alive.current)
         setRuntimes((items) => items.map((item) => item.id === runtime ? status : item));
     } catch (reason) {

@@ -3881,7 +3881,7 @@ def test_claude_authentication_failure_persists_a_visible_reason(assistant, tmp_
     assert claude['status'] == 'needs_login'
 
 
-def test_runtime_status_retry_clears_a_sticky_authentication_failure(assistant, tmp_path, monkeypatch):
+def test_runtime_status_retry_preserves_claude_auth_failure_for_rejected_gateway(assistant, tmp_path, monkeypatch):
     from opendirector.agent import runtime as agent_runtime
     from process_helpers import python_cli
 
@@ -3889,9 +3889,33 @@ def test_runtime_status_retry_clears_a_sticky_authentication_failure(assistant, 
     cli = python_cli(tmp_path / 'claude-auth', 'print(\'{"loggedIn":true}\')\n')
     monkeypatch.setattr(agent_runtime, '_install_cache', {})
     monkeypatch.setattr(agent_runtime.native, 'executable', lambda engine: str(cli) if engine == 'claude' else None)
-    agent_runtime.note_authentication_failure('claude')
+    monkeypatch.setenv('ANTHROPIC_BASE_URL', 'https://gateway.example.com')
+    monkeypatch.setenv('ANTHROPIC_AUTH_TOKEN', 'sk-rejected-gateway')
+
+    attempts = {'count': 0}
+
+    async def stream(self, run):
+        attempts['count'] += 1
+        if attempts['count'] == 1:
+            raise agent.ProjectError('Claude Code 未登录或凭据被拒绝。', 401, code='agent_cli_login')
+        yield {'type': 'delta', 'text': 'recovered'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    conversation = client.get(path).json()['conversationId']
+    first_turn_id = str(uuid4())
+    failed = frames(client.post(path + '/turns', json={
+        'id': first_turn_id, 'runtime': 'claude', 'conversationId': conversation, 'text': 'first',
+    }))[-1]
+    assert failed['conversation']['messages'][-1]['status'] == 'failed'
     assert client.get(path + '/runtimes/claude/status').json()['status'] == 'needs_login'
-    assert client.get(path + '/runtimes/claude/status?retry=true').json()['status'] == 'ready'
+    assert client.get(path + '/runtimes/claude/status?retry=true').json()['status'] == 'needs_login'
+
+    revised = frames(client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'claude', 'conversationId': conversation,
+        'text': 'first edited', 'revisionOf': first_turn_id,
+    }))[-1]
+    assert revised['conversation']['messages'][-1]['status'] == 'complete'
+    assert client.get(path + '/runtimes/claude/status').json()['status'] == 'ready'
 
 
 def test_successful_claude_turn_clears_sticky_authentication_failure_with_gateway_token(assistant, tmp_path, monkeypatch):

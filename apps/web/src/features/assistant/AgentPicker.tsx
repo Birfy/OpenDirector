@@ -57,7 +57,7 @@ export function AgentPicker({
   onChange: (patch: Partial<Conversation>) => void;
   onConfigure: () => void;
   visible: boolean;
-  onRefresh: (runtime: AgentRuntime, signal?: AbortSignal, force?: boolean) => Promise<void>;
+  onRefresh: (runtime: AgentRuntime, signal?: AbortSignal, force?: boolean, retry?: boolean) => Promise<void>;
 }) {
   const t = useT();
   const harnesses = runtimes.filter(
@@ -474,7 +474,7 @@ export function AgentPicker({
                     setChecking(true);
                     setCheckError("");
                     try {
-                      await onRefresh(setupSpec.id, undefined, true);
+                      await onRefresh(setupSpec.id, undefined, true, true);
                     } catch {
                       setCheckError(t("assistant.agent.checkFailed"));
                     } finally {

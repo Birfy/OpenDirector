@@ -329,16 +329,21 @@ export function clearRuntimeLoginFailure(runtime?: AgentRuntime | null) {
 }
 
 export async function chatRuntimeStatus(
-  id: string, runtime: AgentRuntime, signal?: AbortSignal, refresh: boolean | "background" = false,
+  id: string,
+  runtime: AgentRuntime,
+  signal?: AbortSignal,
+  refresh: boolean | "background" = false,
+  retry = false,
 ) {
+  const bypass = refresh === true || retry;
   const cached = runtimeStatuses.get(runtime);
-  if (cached?.value && (cached.loginFailed ? refresh !== true : !refresh && cached.expires > Date.now())) {
+  if (cached?.value && (cached.loginFailed ? !bypass : !refresh && !retry && cached.expires > Date.now())) {
     return discoveryResult(cached.value, cached);
   }
-  const query = refresh === true ? "?retry=true" : "";
+  const query = retry ? "?retry=true" : "";
   const value = await request<RuntimeInfo>(path(id) + `/runtimes/${runtime}/status${query}`, { signal });
   const latest = runtimeStatuses.get(runtime);
-  if (latest?.loginFailed && (latest !== cached || refresh !== true || value.status !== "ready" || signal?.aborted)) {
+  if (latest?.loginFailed && (latest !== cached || !bypass || value.status !== "ready" || signal?.aborted)) {
     return discoveryResult(value, latest);
   }
   runtimeStatuses.set(runtime, { value, expires: Date.now() + discoveryTtlMs });

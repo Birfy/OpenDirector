@@ -15,7 +15,7 @@ import {
 } from "../../backend/chat";
 import { assistantModelSelection } from "./agentPreferences";
 import type { CanvasNodeState } from "./assistantCanvasLink";
-import { assistantFailureText, codexFailure, codexSetupHint } from "./assistantFailure";
+import { assistantFailureText, codexFailure, codexSetupHint, isEditableReplyStatus } from "./assistantFailure";
 import { creationClient } from "../../backend/creationClient.ts";
 import { fingerprint } from "../../backend/generation.ts";
 import type { BackendModels } from "../../backend/models";
@@ -787,7 +787,7 @@ export function AssistantPanel({
           const next = displayed.messages[index + 1];
           const editable = !answerScope && !readOnly && chat.loaded && !chat.changing && message.role === "user" &&
             next?.role === "assistant" &&
-            (next.status === "stopped" || next.status === "interrupted") &&
+            isEditableReplyStatus(next.status) &&
             index === displayed.messages.length - 2 &&
             !chat.sending && !chat.submittingDecision &&
             !browsing;
@@ -979,7 +979,7 @@ export function AssistantPanel({
                 runtime={chat.runtimes.find((item) => item.id === "codex")}
                 canChoose={!readOnly && !browsing && chat.loaded}
                 onChoose={() => agentPicker.current?.openModels("codex")}
-                onCheck={() => chat.refreshRuntimes("codex", undefined, true)}
+                onCheck={() => chat.refreshRuntimes("codex", undefined, true, true)}
               />
             ) : trace && (
               <a className="cw-assistant-message-status cw-assistant-trace-link"
