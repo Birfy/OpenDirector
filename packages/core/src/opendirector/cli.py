@@ -2243,8 +2243,7 @@ def text_asset(client, item):
 
 
 def text_asset_name(title=None, file=None, previous_name=None):
-    """Previous version's name, else `--title`, else the `--file` name, else `text.md`."""
-    if isinstance(previous_name, str) and previous_name.strip():
+    if isinstance(previous_name, str) and Path(previous_name.strip()).suffix.lower() in {".md", ".txt"}:
         return previous_name
     file_name = Path(file).name if file is not None and str(file) != "-" else None
     for candidate in (title, file_name):
@@ -2262,7 +2261,10 @@ def text_asset_name(title=None, file=None, previous_name=None):
 def previous_text_asset_name(client, previous):
     if not previous:
         return None
-    asset = client.query("object.get", objectId=previous["assetId"])
+    try:
+        asset = client.query("object.get", objectId=previous["assetId"])
+    except (ProjectError, OSError, httpx.HTTPError):
+        return None
     name = asset.get("name") if isinstance(asset, dict) else None
     return name if isinstance(name, str) and name.strip() else None
 

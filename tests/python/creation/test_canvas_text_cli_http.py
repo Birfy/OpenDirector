@@ -201,13 +201,36 @@ def test_empty_http_failure_has_status_and_url(body, monkeypatch, capsys):
     ('ignored', 'revised.md', 'text.md', 'text.md'),
     ('x' * 300, 'x.md', None, 'x' * 252 + '.md'),
     (None, '-', 'text.md', 'text.md'),
+    (None, 'revised.md', 'captions.srt', 'revised.md'),
+    (None, '-', 'captions.srt', 'text.md'),
+    (None, 'revised.md', 'notes', 'revised.md'),
+    (None, '-', 'notes', 'text.md'),
+    (None, 'revised.md', '.md', 'revised.md'),
 ], ids=['title', 'title-trimmed', 'title-md', 'title-txt', 'file-name', 'file-txt', 'stdin',
         'blank-stdin', 'title-only-suffix', 'invalid-characters', 'update-keeps-previous',
         'update-keeps-txt-name', 'update-keeps-uppercase-suffix', 'update-keeps-legacy-name',
-        'long-title', 'legacy-stdin'])
+        'long-title', 'legacy-stdin', 'update-non-markdown-previous', 'update-non-markdown-previous-stdin',
+        'update-extensionless-previous', 'update-extensionless-previous-stdin', 'update-dot-only-previous'])
 def test_text_asset_name_prefers_previous_then_title_then_file(title, file, previous_name, expected):
     from pathlib import Path
     assert cli.text_asset_name(title, Path(file), previous_name) == expected
+
+
+@pytest.mark.parametrize('error', [
+    ProjectError('missing', 404, code='missing_object'),
+    OSError('disconnected'),
+    httpx.ConnectError('unreachable'),
+], ids=['project-error', 'os-error', 'http-error'])
+def test_previous_text_asset_name_falls_back_on_query_error(error):
+    from pathlib import Path
+
+    class FailingClient:
+        def query(self, kind, **arguments):
+            raise error
+
+    previous_name = cli.previous_text_asset_name(FailingClient(), {'assetId': str(uuid4())})
+    assert previous_name is None
+    assert cli.text_asset_name(file=Path('revised.md'), previous_name=previous_name) == 'revised.md'
 
 
 def test_cli_text_asset_names_follow_titles_and_survive_updates(tmp_path, monkeypatch):
