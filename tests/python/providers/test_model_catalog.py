@@ -768,3 +768,48 @@ def check_http_admission_and_completed_job_preserve_video_input(tmp_path, monkey
         assert posts[0]['content'][1]['type'] == 'video_url'
         stored = json.dumps(snapshot)
         assert all(secret not in stored for secret in ('storage-ak', 'storage-sk', 'model-key', 'X-Tos-Signature'))
+
+
+def test_discovery_cache_scopes_evidence_by_credential(tmp_path, monkeypatch):
+    catalog = ModelCatalog(ModelConfigs(tmp_path))
+    url = 'https://models.example/v1'
+
+    async def read(config):
+        if config['apiKey'] == 'key-a':
+            return [{'id': 'shared-model', 'output_modalities': ['text']}]
+        return [{'id': 'shared-model', 'output_modalities': ['image']}]
+
+    monkeypatch.setattr('opendirector.application.providers.model_catalog.read_service_models', read)
+    asyncio.run(catalog.discover('image', url, '', 'key-a'))
+    asyncio.run(catalog.discover('image', url, '', 'key-b'))
+
+    with pytest.raises(ProjectError) as rejected:
+        catalog.save('image', url, 'shared-model', 'key-a')
+    assert rejected.value.code == 'model_kind_unsupported'
+
+    saved = catalog.save('image', url, 'shared-model', 'key-b')
+    assert saved['modelId'] == 'shared-model'
+
+
+def test_discovery_cache_replaces_stale_snapshot_on_rediscovery(tmp_path, monkeypatch):
+    catalog = ModelCatalog(ModelConfigs(tmp_path))
+    url = 'https://models.example/v1'
+    snapshots = iter([
+        [{'id': 'old-text-only', 'output_modalities': ['text']}, {'id': 'evolving-model', 'output_modalities': ['text']}],
+        [{'id': 'evolving-model', 'output_modalities': ['image']}],
+    ])
+
+    async def read(config):
+        return next(snapshots)
+
+    monkeypatch.setattr('opendirector.application.providers.model_catalog.read_service_models', read)
+    asyncio.run(catalog.discover('image', url, '', 'key-a'))
+    with pytest.raises(ProjectError) as first_error:
+        catalog.save('image', url, 'old-text-only', 'key-a')
+    assert first_error.value.code == 'model_kind_unsupported'
+
+    asyncio.run(catalog.discover('image', url, '', 'key-a'))
+    saved_removed = catalog.save('image', url, 'old-text-only', 'key-a')
+    saved_updated = catalog.save('image', url, 'evolving-model', 'key-a')
+    assert saved_removed['modelId'] == 'old-text-only'
+    assert saved_updated['modelId'] == 'evolving-model'

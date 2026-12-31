@@ -318,9 +318,13 @@ export function ModelPicker({
                 <span title={id}>{id}{renderSummary?.(id)}</span>
               </label>
               {uncertain.includes(id) && (
-                <p className="cw-model-option-warning">
-                  {t("generation.picker.uncertain", { kind: categoryLabel ?? "" })}
-                </p>
+                <span
+                  className="cw-model-option-warning"
+                  title={t("generation.picker.uncertain", { kind: categoryLabel ?? "" })}
+                  aria-label={t("generation.picker.uncertain", { kind: categoryLabel ?? "" })}
+                >
+                  ?
+                </span>
               )}
               {onTest && (
                 <button

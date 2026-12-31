@@ -132,15 +132,23 @@ export function detectVideoInputs(value: ModelConfigInput, configId?: string) {
 
 export interface ModelDiscovery {
   models: string[];
-  uncertain: string[];
-  unsupported: string[];
+  uncertain?: string[];
+  unsupported?: string[];
+}
+
+export function normalizeModelDiscovery(discovered: ModelDiscovery) {
+  return {
+    models: discovered.models ?? [],
+    uncertain: discovered.uncertain ?? [],
+    unsupported: discovered.unsupported ?? [],
+  };
 }
 
 export function discoverModels(value: ModelConfigInput, configId?: string) {
   return request<ModelDiscovery>(
     "/model-configs/discover",
     json("POST", { ...value, configId }),
-  );
+  ).then(normalizeModelDiscovery);
 }
 
 export type ConnectionKind = Exclude<ModelKind, "vision">;

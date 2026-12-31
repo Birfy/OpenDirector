@@ -5,6 +5,7 @@ probes never write configuration. Tool setup saves only after discovery.
 """
 import asyncio
 from dataclasses import replace
+import hashlib
 import time
 from urllib.parse import urlsplit
 
@@ -74,17 +75,30 @@ class ModelCatalog:
         self.availability = availability or ModelAvailability(configs)
         self.discovered = {}
 
-    def _remember(self, config, models):
-        records = self.discovered.setdefault((config['url'].rstrip('/'), config['protocol']), {})
-        records.update({item['id']: item for item in models})
+    @staticmethod
+    def _discovery_key(url, protocol, api_key=''):
+        digest = hashlib.sha256((api_key or '').strip().encode('utf-8')).hexdigest()
+        return (url.strip().rstrip('/'), protocol, digest)
 
-    def _reject_incompatible(self, kind, url, model_ids, options):
+    def _remember(self, config, models):
+        key = self._discovery_key(config['url'], config['protocol'], config.get('apiKey', ''))
+        self.discovered[key] = {item['id']: item for item in models}
+
+    def _reject_incompatible(self, kind, url, model_ids, options, api_key='', config_id=None):
         try:
-            protocol = connection_fields(kind, options.get('connection_type', 'api'), options.get('protocol'),
-                                         options.get('auth_mode'), options.get('proxy_mode'))['protocol']
+            fields = connection_fields(kind, options.get('connection_type', 'api'), options.get('protocol'),
+                                       options.get('auth_mode'), options.get('proxy_mode'))
+            protocol, auth_mode = fields['protocol'], fields['authMode']
         except ProjectError:
-            protocol = options.get('protocol')
-        records = self.discovered.get((url.strip().rstrip('/'), protocol), {})
+            protocol, auth_mode = options.get('protocol'), options.get('auth_mode')
+        effective_key = (api_key or '').strip()
+        if auth_mode == 'bearer' and not effective_key and config_id:
+            try:
+                existing = self.configs.resolve(config_id, kind)
+                effective_key = connection_key(url, effective_key, auth_mode, existing, require_key=False)
+            except ProjectError:
+                pass
+        records = self.discovered.get(self._discovery_key(url, protocol, effective_key), {})
         reject_incompatible_models(kind, model_ids, {'url': url, 'protocol': protocol}, records)
 
     def list(self):
@@ -101,11 +115,11 @@ class ModelCatalog:
         return self.availability.model(config)
 
     def save(self, kind, url, model_id, api_key, config_id=None, **options):
-        self._reject_incompatible(kind, url, [model_id], options)
+        self._reject_incompatible(kind, url, [model_id], options, api_key=api_key, config_id=config_id)
         return self.configs.save(kind, url, model_id, api_key, config_id, **options)
 
     def save_many(self, kind, url, model_ids, api_key, config_id=None, **options):
-        self._reject_incompatible(kind, url, model_ids, options)
+        self._reject_incompatible(kind, url, model_ids, options, api_key=api_key, config_id=config_id)
         return self.configs.save_many(kind, url, model_ids, api_key, config_id, **options)
 
     def delete(self, config_id):
@@ -137,7 +151,8 @@ class ModelCatalog:
         for entry in entries:
             self._reject_incompatible(entry['kind'], url, entry['modelIds'],
                                       {'connection_type': connection_type, 'protocol': entry.get('protocol'),
-                                       'auth_mode': auth_mode, 'proxy_mode': proxy_mode})
+                                       'auth_mode': auth_mode, 'proxy_mode': proxy_mode},
+                                      api_key=api_key)
         return self.configs.save_connection(url, api_key, entries, connection_type=connection_type,
                                             auth_mode=auth_mode, proxy_mode=proxy_mode,
                                             capability_auto_check=capability_auto_check, provider_id=provider_id,

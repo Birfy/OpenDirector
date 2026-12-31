@@ -13,6 +13,7 @@ import { errorMessage } from "../../backend/api.ts";
 import {
   MODEL_KINDS,
   detectVideoInputs,
+  normalizeModelDiscovery,
   readModelStorage,
   testAgentModel,
   type BackendModels,
@@ -389,10 +390,12 @@ export function ModelServiceForm({
     setDiscovering(true);
     setDiscoveryError("");
     try {
-      const discovered = mediaPresetModels
-        ? { models: [...mediaPresetModels], uncertain: [], unsupported: [] }
-        : videoOmni ? { models: await detect(), uncertain: [], unsupported: [] }
-        : await loadServiceModels(value, connection);
+      const discovered = normalizeModelDiscovery(
+        mediaPresetModels
+          ? { models: [...mediaPresetModels], uncertain: [], unsupported: [] }
+          : videoOmni ? { models: await detect(), uncertain: [], unsupported: [] }
+          : await loadServiceModels(value, connection),
+      );
       if (discoveryKeyRef.current !== targetKey) return;
       const models = discovered.models;
       setModelIds(models);
