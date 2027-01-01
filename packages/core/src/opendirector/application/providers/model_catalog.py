@@ -5,7 +5,6 @@ probes never write configuration. Tool setup saves only after discovery.
 """
 import asyncio
 from dataclasses import replace
-import hashlib
 import time
 from urllib.parse import urlsplit
 
@@ -77,8 +76,7 @@ class ModelCatalog:
 
     @staticmethod
     def _discovery_key(url, protocol, api_key=''):
-        digest = hashlib.sha256((api_key or '').strip().encode('utf-8')).hexdigest()
-        return (url.strip().rstrip('/'), protocol, digest)
+        return (url.strip().rstrip('/'), protocol, (api_key or '').strip())
 
     def _remember(self, config, models):
         key = self._discovery_key(config['url'], config['protocol'], config.get('apiKey', ''))
