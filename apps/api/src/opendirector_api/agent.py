@@ -42,7 +42,7 @@ from opendirector.agent.decisions import (
 from opendirector.domain.creation.chat import ChatCanvasLink
 from opendirector.agent.references import TurnReference, resolve_turn_references
 from opendirector.agent.citations import referenced_sources, with_trace_sources
-from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog_cached, runtime_status, note_authentication_failure, clear_authentication_failure
+from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog_cached, runtime_status, note_authentication_failure, clear_authentication_failure, authentication_failure_details
 from opendirector.agent.skills import skills
 from opendirector.agent.skill_resources import present as present_skills
 from opendirector.application.providers.model_availability import requests_for
@@ -1560,7 +1560,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         status = await runtime_status(runtime)
         if status == 'needs_login':
             await asyncio.to_thread(configs.expire_harness_verifications, previous, {runtime})
-        return {**asdict(runtime_spec(runtime)), 'available': status != 'not_installed', 'status': status}
+        return {**asdict(runtime_spec(runtime)), 'available': status != 'not_installed', 'status': status,
+                **authentication_failure_details(runtime, status)}
 
     @router.get('/runtimes/{runtime}/models')
     async def runtime_models(project_id: UUID, runtime: Literal['opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek', 'pi', 'antigravity', 'workbuddy'], selected: str | None = None):

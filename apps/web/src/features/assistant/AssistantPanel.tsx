@@ -11,6 +11,7 @@ import {
   type DecisionRecord,
   type LogicalTaskRecord,
   type ModelSelections,
+  canRetryRuntimeAuthentication,
   type RuntimeInfo,
 } from "../../backend/chat";
 import { assistantModelSelection } from "./agentPreferences";
@@ -1440,6 +1441,8 @@ export function AssistantPanel({
             t("assistant.panel.checkingEngine")
           ) : chat.adding ? (
             t("assistant.panel.addingReferences")
+          ) : canRetryRuntimeAuthentication(currentRuntime) ? (
+            t("assistant.claude.retry")
           ) : missingAgentModel ? (
             <>
               {t("assistant.agent.noAgentModels")}{" · "}

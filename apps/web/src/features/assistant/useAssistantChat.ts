@@ -20,8 +20,10 @@ import {
   deleteConversation,
   renameConversation,
   type ConversationSummary,
+  canRetryRuntimeAuthentication,
   chatRuntimeInventory,
   chatRuntimeStatus,
+  recoverRuntimeAfterTurn,
   clearRuntimeLoginFailure,
   recordRuntimeLoginFailure,
   type AgentRuntime,
@@ -669,7 +671,8 @@ export function useAssistantChat(
   const canSend =
     !draftConflict && !peerRunning &&
     !availabilityIssue &&
-    currentRuntime?.status === "ready" &&
+    currentRuntime !== undefined &&
+    (currentRuntime.status === "ready" || canRetryRuntimeAuthentication(currentRuntime)) &&
     !!currentRuntime.available &&
     (currentRuntime.modelSource === "cli" || !!agent);
   const addAssets = (assets: ChatAsset[]) => {
@@ -1223,10 +1226,16 @@ export function useAssistantChat(
               const failedRuntime = reply!.runtime!;
               recordRuntimeLoginFailure(failedRuntime);
               setRuntimes((items) => items.map((item) =>
-                item.id === failedRuntime ? { ...item, status: "needs_login" } : item));
+                item.id === failedRuntime
+                  ? { ...item, status: "needs_login", ...(failedRuntime === "claude" ? { authenticationFailed: true } : {}) }
+                  : item));
             } else {
               if (reply?.status === "complete" && reply.runtime) {
                 clearRuntimeLoginFailure(reply.runtime);
+                if (reply.runtime === "claude") {
+                  const savedReply = { status: reply.status, runtime: reply.runtime };
+                  setRuntimes((items) => recoverRuntimeAfterTurn(items, savedReply));
+                }
               }
               if (event.error && !reply?.errorWorkspace && reply?.errorCode !== "agent_cli_cleanup_failed" && !codexFailure(reply)) {
                 setError(displayError(event.error));

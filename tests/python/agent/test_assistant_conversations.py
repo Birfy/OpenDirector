@@ -3918,6 +3918,122 @@ def test_runtime_status_retry_preserves_claude_auth_failure_for_rejected_gateway
     assert client.get(path + '/runtimes/claude/status').json()['status'] == 'ready'
 
 
+@pytest.mark.parametrize('edit', [False, True], ids=['send', 'edit-and-resend'])
+def test_claude_auth_recovery_requires_completed_turn(assistant, tmp_path, monkeypatch, edit):
+    from opendirector.agent import runtime as agent_runtime
+    from process_helpers import python_cli
+
+    client, path, _ = assistant
+    cli = python_cli(tmp_path / 'claude-auth', 'print(\'{"loggedIn":true}\')\n')
+    monkeypatch.setattr(agent_runtime, '_install_cache', {})
+    monkeypatch.setattr(agent_runtime.native, 'executable', lambda engine: str(cli) if engine == 'claude' else None)
+    monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
+    monkeypatch.setenv('ANTHROPIC_AUTH_TOKEN', 'rejected-token')
+    outcome = {'next': 'auth'}
+    attempts = []
+
+    async def stream(self, run):
+        attempts.append(outcome['next'])
+        mode = outcome['next']
+        if mode == 'auth':
+            if os.environ.get('ANTHROPIC_AUTH_TOKEN') == 'fixed-token':
+                yield {'type': 'delta', 'text': 'recovered'}
+                return
+            raise agent.ProjectError('Claude Code 未登录或凭据被拒绝。', 401, code='agent_cli_login')
+        if mode == 'other-error':
+            raise agent.ProjectError('Claude Code 执行失败。', 500, code='agent_cli_exit')
+        return
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    initial = client.get(path).json()
+    conversation = initial['conversationId']
+
+    def states():
+        inventory = client.get(path + '/runtimes')
+        detail = client.get(path + '/runtimes/claude/status')
+        retry = client.get(path + '/runtimes/claude/status?retry=true')
+        saved = client.get(path)
+        for response in (inventory, detail, retry, saved):
+            assert response.status_code == 200, response.text
+        return [
+            next(item for item in inventory.json() if item['id'] == 'claude'),
+            detail.json(),
+            retry.json(),
+        ]
+
+    def turn(revision_of=None):
+        saved = client.get(path).json()
+        body = {'id': str(uuid4()), 'runtime': 'claude', 'conversationId': conversation,
+                'text': 'edited message' if revision_of else 'new message'}
+        if revision_of:
+            body.update(revisionOf=revision_of, expectedRevision=saved.get('revision'))
+        count = len(attempts)
+        response = client.post(path + '/turns', json=body)
+        assert response.status_code == 200, response.text
+        assert len(attempts) == count + 1
+        return body['id'], frames(response)[-1]
+
+    def assert_sticky():
+        for item in states():
+            assert item['status'] == 'needs_login'
+            assert item['authenticationFailed'] is True
+
+    for item in states():
+        assert item['status'] == 'ready'
+        assert 'authenticationFailed' not in item
+
+    first_id, failed = turn()
+    assert failed['conversation']['messages'][-1]['status'] == 'failed'
+    assert_sticky()
+    reloaded = client.get(path).json()
+    assert reloaded['messages'][-1]['errorCode'] == 'agent_cli_login'
+    assert reloaded['messages'][-1]['status'] == 'failed'
+
+    revision = first_id if edit else None
+    retry_id, failed_again = turn(revision)
+    assert failed_again['conversation']['messages'][-1]['status'] == 'failed'
+    assert failed_again['conversation']['messages'][-1]['errorCode'] == 'agent_cli_login'
+    assert_sticky()
+
+    monkeypatch.setenv('ANTHROPIC_AUTH_TOKEN', 'fixed-token')
+    assert_sticky()
+    outcome['next'] = 'other-error'
+    incomplete_id, incomplete = turn(retry_id if edit else None)
+    assert incomplete['conversation']['messages'][-1]['status'] != 'complete'
+    assert_sticky()
+
+    outcome['next'] = 'auth'
+    _, recovered = turn(incomplete_id if edit else None)
+    reply = recovered['conversation']['messages'][-1]
+    assert reply['status'] == 'complete'
+    assert reply['text'] == 'recovered'
+    for item in states():
+        assert item['status'] == 'ready'
+        assert 'authenticationFailed' not in item
+
+
+def test_initial_claude_signed_out_status_has_no_authentication_failure(assistant, tmp_path, monkeypatch):
+    from opendirector.agent import runtime as agent_runtime
+    from process_helpers import python_cli
+
+    client, path, _ = assistant
+    cli = python_cli(tmp_path / 'claude-signed-out', 'print(\'{"loggedIn":false}\')\n')
+    monkeypatch.setattr(agent_runtime, '_install_cache', {})
+    monkeypatch.setattr(agent_runtime.native, 'executable', lambda engine: str(cli) if engine == 'claude' else None)
+    monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
+    monkeypatch.delenv('ANTHROPIC_AUTH_TOKEN', raising=False)
+
+    items = [
+        next(item for item in client.get(path + '/runtimes').json() if item['id'] == 'claude'),
+        client.get(path + '/runtimes/claude/status').json(),
+        client.get(path + '/runtimes/claude/status?retry=true').json(),
+    ]
+    for item in items:
+        assert item['status'] == 'needs_login'
+        assert item['available'] is True
+        assert 'authenticationFailed' not in item
+
+
 def test_successful_claude_turn_clears_sticky_authentication_failure_with_gateway_token(assistant, tmp_path, monkeypatch):
     from opendirector.agent import runtime as agent_runtime
     from process_helpers import python_cli

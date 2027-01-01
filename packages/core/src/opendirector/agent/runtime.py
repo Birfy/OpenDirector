@@ -147,6 +147,10 @@ def clear_authentication_failure(engine: str) -> None:
     _authentication_failures.discard(engine)
 
 
+def authentication_failure_details(engine: str, status: str) -> dict[str, bool]:
+    return {'authenticationFailed': True} if status == 'needs_login' and engine in _authentication_failures else {}
+
+
 def claude_gateway_credentials_configured() -> bool:
     return any(os.environ.get(name, '').strip() for name in ('ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'))
 
@@ -235,7 +239,9 @@ async def runtime_readiness(engine: str, *, account_identity: dict | None = None
 async def configured_runtimes() -> list[dict]:
     engines = tuple(RUNTIMES)
     states = dict(zip(engines, await asyncio.gather(*(runtime_readiness(engine) for engine in engines))))
-    return [{**item, 'status': states[item['engine']]} for item in await runtime_catalog_cached()]
+    return [{**item, 'status': states[item['engine']],
+             **authentication_failure_details(item['engine'], states[item['engine']])}
+            for item in await runtime_catalog_cached()]
 
 
 async def resolve_runtime_model(runtime: str, model: str | None) -> str | None:
